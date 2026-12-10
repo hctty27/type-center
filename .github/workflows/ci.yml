@@ -78,13 +78,33 @@ jobs:
         run: go test -count=1 -v ./internal/httpapi -run 'TestSeries(Isolation|LegacyMigration)MySQL'
       - run: go build -o /tmp/type-center ./cmd/type-center
       - run: go build -o /tmp/type-registry ./cmd/type-registry
-      - run: /tmp/type-center version | grep "^type-center 1.4.0$"
       - name: Verify canonical and legacy deployment definitions
+        shell: bash
         run: |
-          docker compose config --quiet
-          TYPE_CENTER_DB_NAME=type_center docker compose config --quiet
+          set -euo pipefail
+          expected="$(python3 -c 'import json; print(json.load(open("skills/type-registry/manifest.json"))["version"])')"
+          /tmp/type-center version | grep -Fx "type-center ${expected}"
+          cp /tmp/type-center /tmp/x-type-center
+          cmp <(/tmp/type-center version) <(/tmp/x-type-center version)
+          TYPE_CENTER_DB_NAME=x_type_center docker compose config --format json > /tmp/compose-legacy.json
+          TYPE_CENTER_DB_NAME=type_center docker compose config --format json > /tmp/compose-canonical.json
+          python3 - <<'PY'
+          import json
+          for variant, database in (("legacy", "x_type_center"), ("canonical", "type_center")):
+              services = json.load(open("/tmp/compose-" + variant + ".json"))["services"]
+              assert services["mysql"]["environment"]["MYSQL_DATABASE"] == database
+              assert "/" + database + "?" in services["app"]["environment"]["TYPE_REGISTRY_DSN"]
+          PY
           grep -Fx "ExecStart=/usr/local/bin/type-center server" deploy/systemd/type-center.service
           grep -Fx "Conflicts=x-type-center.service" deploy/systemd/type-center.service
+      - name: Build and verify Docker entrypoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t type-center:ci .
+          expected="$(python3 -c 'import json; print(json.load(open("skills/type-registry/manifest.json"))["version"])')"
+          docker run --rm type-center:ci version | grep -Fx "type-center ${expected}"
+          docker run --rm --entrypoint /usr/local/bin/x-type-center type-center:ci version | grep -Fx "type-center ${expected}"
 
   package:
     runs-on: ubuntu-latest

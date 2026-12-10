@@ -2,7 +2,7 @@ services:
   mysql:
     image: mysql:8.4
     environment:
-      MYSQL_DATABASE: x_type_center
+      MYSQL_DATABASE: ${TYPE_CENTER_DB_NAME:-x_type_center}
       MYSQL_USER: type_center
       MYSQL_PASSWORD: type_center
       MYSQL_ROOT_PASSWORD: root
@@ -20,7 +20,7 @@ services:
     build: .
     environment:
       TYPE_REGISTRY_ADDR: ":8080"
-      TYPE_REGISTRY_DSN: "type_center:type_center@tcp(mysql:3306)/x_type_center?charset=utf8mb4&parseTime=true&loc=UTC"
+      TYPE_REGISTRY_DSN: "type_center:type_center@tcp(mysql:3306)/${TYPE_CENTER_DB_NAME:-x_type_center}?charset=utf8mb4&parseTime=true&loc=UTC"
     ports:
       - "8080:8080"
     depends_on:

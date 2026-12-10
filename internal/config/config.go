@@ -26,6 +26,7 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	// Preserve the legacy implicit database for installations without an explicit DSN.
 	cfg := Config{
 		Addr:              env("TYPE_REGISTRY_ADDR", ":8080"),
 		DSN:               env("TYPE_REGISTRY_DSN", "type_center:type_center@tcp(127.0.0.1:3306)/x_type_center?charset=utf8mb4&parseTime=true&loc=UTC"),

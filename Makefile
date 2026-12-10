@@ -6,15 +6,15 @@ BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS = -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 
 run:
-	go run ./cmd/x-type-center server
+	go run ./cmd/type-center server
 
 build:
 	mkdir -p bin
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/x-type-center ./cmd/x-type-center
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/type-center ./cmd/type-center
 
 build-linux:
 	mkdir -p dist
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/x-type-center-linux-amd64 ./cmd/x-type-center
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/type-center-linux-amd64 ./cmd/type-center
 
 cli:
 	mkdir -p bin
@@ -33,7 +33,7 @@ fmt:
 	find ./cmd ./internal ./web -name '*.go' -print0 | xargs -0 gofmt -w
 
 migrate:
-	go run ./cmd/x-type-center migrate
+	go run ./cmd/type-center migrate
 
 docker-up:
 	docker compose up -d --build

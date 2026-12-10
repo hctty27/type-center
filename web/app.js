@@ -1,6 +1,8 @@
 const state = {
   series: new URLSearchParams(window.location.search).get('series') || 'x',
   seriesItems: [],
+  seriesEditor: 'create',
+  allocating: false,
   namespaces: [],
   filteredNamespaces: [],
   namespacePage: 1,
@@ -166,6 +168,9 @@ async function loadNamespaces() {
   $('workspaceMeta').textContent = '加载中...';
   const data = await api('/api/v1/namespaces');
   state.namespaces = data.items || [];
+  $('metricNamespaces').textContent = state.namespaces.length.toLocaleString();
+  $('metricActive').textContent = state.namespaces.filter((ns) => ns.status === 'ACTIVE').length.toLocaleString();
+  $('metricEntries').textContent = state.namespaces.reduce((sum, ns) => sum + Number(ns.usedCount || 0), 0).toLocaleString();
 
   if (state.selectedNamespace && !state.namespaces.some((ns) => ns.code === state.selectedNamespace && ns.status === 'ACTIVE')) {
     state.selectedNamespace = '';
@@ -178,6 +183,7 @@ async function loadNamespaces() {
 async function loadProjects() {
   const data = await api('/api/v1/projects');
   state.projects = data.items || [];
+  $('metricProjects').textContent = state.projects.length.toLocaleString();
 
   if (!$('projectOptions').hidden) {
     openProjectCombo();
@@ -267,6 +273,9 @@ function applyNamespaceFilter(resetPage = true) {
         .some((value) => String(value || '').toLowerCase().includes(query)))
     : [...state.namespaces];
 
+  const status = $('namespaceStatusFilter').value;
+  if (status) state.filteredNamespaces = state.filteredNamespaces.filter((ns) => ns.status === status);
+
   if (resetPage) state.namespacePage = 1;
 
   const totalPages = Math.max(1, Math.ceil(state.filteredNamespaces.length / state.namespacePageSize));
@@ -296,7 +305,14 @@ function renderNamespaceTable() {
   const items = state.filteredNamespaces.slice(start, start + state.namespacePageSize);
 
   if (!items.length) {
-    $('namespaceTable').innerHTML = '<div class="empty">没有匹配结果</div>';
+    const hasNamespaces = state.namespaces.length > 0;
+    $('namespaceTable').innerHTML = '<div class="workspace-empty"><strong>' + (hasNamespaces ? '未找到匹配的 Namespace' : '当前系列还没有 Namespace') + '</strong><p>' + (hasNamespaces ? '尝试修改搜索关键词或状态筛选。' : '创建第一个 Namespace 后即可开始管理类型。已有历史常量时，请先登记占用情况。') + '</p><button type="button" class="secondary-button" id="emptyNamespaceAction">' + (hasNamespaces ? '重置筛选' : '新增 Namespace') + '</button></div>';
+    $('emptyNamespaceAction').addEventListener('click', () => {
+      if (!hasNamespaces) return openCreateNamespace();
+      $('searchInput').value = '';
+      $('namespaceStatusFilter').value = '';
+      applyNamespaceFilter(true);
+    });
     return;
   }
 
@@ -316,7 +332,7 @@ function renderNamespaceTable() {
       '<tbody>',
         items.map((ns) => [
           '<tr class="namespace-row' + (ns.status === 'ACTIVE' ? ' selectable' : '') + '" data-select-namespace="' + esc(ns.status === 'ACTIVE' ? ns.code : '') + '">',
-            '<td class="namespace-open-cell" data-open-namespace="' + esc(ns.code) + '"><span class="namespace-code">' + esc(ns.code) + '</span></td>',
+            '<td class="namespace-open-cell"><button type="button" class="namespace-code" title="查看 ' + esc(ns.code) + ' 的类型记录" data-open-namespace="' + esc(ns.code) + '">' + esc(ns.code) + '</button></td>',
             '<td title="' + esc(ns.description || ns.displayName || '-') + '">' + esc(ns.displayName || '-') + '</td>',
             '<td title="' + esc(aliasSummary(ns)) + '">' + esc(aliasSummary(ns)) + '</td>',
             '<td><strong>' + esc(valueOrDash(ns.currentMax)) + '</strong></td>',
@@ -342,6 +358,7 @@ function renderNamespaceTable() {
     cell.addEventListener('click', () => openEntries(cell.dataset.openNamespace));
   });
 
+  updateAllocationContext();
   $('namespaceTable').querySelectorAll('[data-edit-namespace]').forEach((button) => {
     button.addEventListener('click', () => {
       openEditNamespace(button.dataset.editNamespace);
@@ -349,10 +366,20 @@ function renderNamespaceTable() {
   });
 }
 
+function updateAllocationContext() {
+  const ns = state.namespaces.find((item) => item.code === state.selectedNamespace && item.status === 'ACTIVE');
+  $('allocationNamespaceHint').textContent = ns ? ns.code + ' · 下一可用 ' + valueOrDash(ns.nextValue) : '请选择 Namespace';
+  $('allocateSubmit').disabled = state.allocating || !ns;
+  $('namespaceTable').querySelectorAll('[data-select-namespace]').forEach((row) => {
+    row.classList.toggle('is-selected', !!ns && row.dataset.selectNamespace === ns.code);
+  });
+}
+
 function syncComboSelection() {
   const ns = state.namespaces.find((item) => item.code === state.selectedNamespace && item.status === 'ACTIVE');
   $('allocateNamespace').value = ns?.code || '';
   $('allocateNamespaceSearch').value = ns ? namespaceLabel(ns) : '';
+  updateAllocationContext();
 }
 
 function filterComboItems() {
@@ -432,6 +459,7 @@ function selectNamespace(code) {
   state.selectedNamespace = code;
   $('allocateNamespace').value = code;
   $('allocateNamespaceSearch').value = namespaceLabel(ns);
+  updateAllocationContext();
   closeCombo();
 }
 
@@ -712,12 +740,28 @@ function renderAllocationSuccess(data) {
       '<div class="feedback-values">',
         values.map((value) => '<code>' + esc(value) + '</code>').join(''),
       '</div>',
+      '<button type="button" class="feedback-copy-button" id="copyAllocatedValues">复制全部数值</button>',
       data.allocationId
         ? '<button class="feedback-revoke-button" type="button" data-revoke-allocation="' + esc(data.allocationId) + '">撤回本次申请</button>'
         : '',
     '</div>'
   ].join('');
 
+  $('copyAllocatedValues').addEventListener('click', async () => {
+    const button = $('copyAllocatedValues');
+    try {
+      await navigator.clipboard.writeText(values.join(', '));
+      button.textContent = '已复制';
+    } catch (_) {
+      const field = document.createElement('textarea');
+      field.value = values.join(', ');
+      document.body.appendChild(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      button.textContent = copied ? '已复制' : '复制失败，请手动复制';
+    }
+  });
   const revokeButton = $('allocateResult').querySelector('[data-revoke-allocation]');
   if (revokeButton) {
     revokeButton.addEventListener('click', () => {
@@ -808,6 +852,7 @@ function showMainError(error) {
 $('allocateForm').addEventListener('submit', async (event) => {
   event.preventDefault();
 
+  if (state.allocating) return;
   const namespace = $('allocateNamespace').value;
   const count = Number($('allocateCount').value);
   const project = $('project').value.trim();
@@ -821,6 +866,9 @@ $('allocateForm').addEventListener('submit', async (event) => {
     return;
   }
 
+  state.allocating = true;
+  updateAllocationContext();
+  $('allocateSubmit').textContent = '申请中…';
   renderAllocationLoading(count);
 
   try {
@@ -840,13 +888,18 @@ $('allocateForm').addEventListener('submit', async (event) => {
     renderAllocationSuccess(data);
     state.selectedNamespace = data.namespace;
     $('project').value = data.items?.[0]?.project || project;
-    await Promise.all([loadNamespaces(), loadProjects()]);
+    await Promise.allSettled([loadNamespaces(), loadProjects()]);
   } catch (error) {
     renderAllocationError(error.message);
+  } finally {
+    state.allocating = false;
+    $('allocateSubmit').textContent = '申请可用值';
+    updateAllocationContext();
   }
 });
 
 $('searchInput').addEventListener('input', () => applyNamespaceFilter(true));
+$('namespaceStatusFilter').addEventListener('change', () => applyNamespaceFilter(true));
 $('clearSearchButton').addEventListener('click', () => {
   $('searchInput').value = '';
   applyNamespaceFilter(true);
@@ -945,6 +998,7 @@ namespaceSearch.addEventListener('click', () => {
 $('allocateNamespaceSearch').addEventListener('input', () => {
   $('allocateNamespace').value = '';
   state.selectedNamespace = '';
+  updateAllocationContext();
   openCombo();
 });
 
@@ -1127,39 +1181,57 @@ async function loadSeries() {
   select.value = state.series;
   select.disabled = false;
   $('editSeriesButton').disabled = !current;
+  $('currentSeriesName').textContent = current?.name || '未知系列';
+  $('allocationSeries').textContent = current?.name || state.series;
+  $('currentSeriesDescription').textContent = current?.description || '独立的类型注册空间 · ' + state.series;
+  $('currentSeriesStatus').hidden = !current;
+  $('currentSeriesStatus').textContent = current?.status === 'ACTIVE' ? '启用' : '停用';
+  $('currentSeriesStatus').className = 'status-pill ' + (current?.status === 'ACTIVE' ? 'active' : 'inactive');
   if (!current || current.status !== 'ACTIVE') throw new Error('当前系列不存在或已停用，请切换系列');
   document.title = current.name + ' · 全局类型中心';
 }
 
 $('seriesSelect').addEventListener('change', (event) => goToSeries(event.target.value));
-$('createSeriesButton').addEventListener('click', async () => {
-  const code = window.prompt('系列编码（小写字母开头，可包含数字、下划线、短横线）');
-  if (code === null) return;
-  const name = window.prompt('系列名称');
-  if (name === null) return;
-  const description = window.prompt('系列描述（可选）', '');
-  if (description === null) return;
+function openSeriesDialog(mode) {
+  const item = mode === 'edit' ? state.seriesItems.find((series) => series.code === state.series) : null;
+  if (mode === 'edit' && !item) return;
+  state.seriesEditor = mode;
+  $('seriesDialogTitle').textContent = item ? '系列设置' : '新增系列';
+  $('seriesCode').value = item?.code || '';
+  $('seriesCode').readOnly = !!item;
+  $('seriesName').value = item?.name || '';
+  $('seriesDescription').value = item?.description || '';
+  $('seriesStatus').value = item?.status || 'ACTIVE';
+  $('seriesStatus').disabled = item?.code === 'x';
+  $('seriesStatusField').hidden = !item;
+  $('seriesMessage').textContent = '';
+  $('saveSeriesButton').disabled = false;
+  $('seriesDialog').showModal();
+  (item ? $('seriesName') : $('seriesCode')).focus();
+}
+$('createSeriesButton').addEventListener('click', () => openSeriesDialog('create'));
+$('editSeriesButton').addEventListener('click', () => openSeriesDialog('edit'));
+$('closeSeriesDialog').addEventListener('click', () => $('seriesDialog').close());
+$('cancelSeriesButton').addEventListener('click', () => $('seriesDialog').close());
+$('seriesForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if ($('saveSeriesButton').disabled) return;
+  const code = $('seriesCode').value.trim();
+  const name = $('seriesName').value.trim();
+  const description = $('seriesDescription').value.trim();
+  const status = $('seriesStatus').value;
+  const editing = state.seriesEditor === 'edit';
+  $('saveSeriesButton').disabled = true;
+  $('seriesMessage').textContent = '';
   try {
-    const item = await api('/api/v1/series', { method: 'POST', body: JSON.stringify({ code, name, description }) });
+    const item = await api(editing ? '/api/v1/series/' + encodeURIComponent(code) : '/api/v1/series', {
+      method: editing ? 'PUT' : 'POST',
+      body: JSON.stringify(editing ? { name, description, status } : { code, name, description })
+    });
     goToSeries(item.code);
   } catch (error) {
-    window.alert(error.message);
-  }
-});
-$('editSeriesButton').addEventListener('click', async () => {
-  const item = state.seriesItems.find((series) => series.code === state.series);
-  if (!item) return;
-  const name = window.prompt('系列名称', item.name);
-  if (name === null) return;
-  const description = window.prompt('系列描述', item.description || '');
-  if (description === null) return;
-  const status = window.prompt('状态：ACTIVE（启用）或 DEPRECATED（停用）', item.status);
-  if (status === null) return;
-  try {
-    await api('/api/v1/series/' + encodeURIComponent(item.code), { method: 'PUT', body: JSON.stringify({ name, description, status }) });
-    goToSeries(item.code);
-  } catch (error) {
-    window.alert(error.message);
+    $('seriesMessage').textContent = error.message;
+    $('saveSeriesButton').disabled = false;
   }
 });
 

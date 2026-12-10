@@ -2,12 +2,15 @@
 import argparse
 import io
 import json
+import os
 import re
 import shutil
 import sys
 import tempfile
+import uuid
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -15,18 +18,39 @@ from urllib.request import Request, urlopen
 SKILL_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = SKILL_DIR / "config.json"
 MANIFEST_PATH = SKILL_DIR / "manifest.json"
-WRITE_COMMANDS = {"allocate", "revoke"}
+WRITE_COMMANDS = {"allocate", "revoke", "ensure", "recover"}
+PENDING_PATH = SKILL_DIR / ".allocation-pending.json"
+MAX_RESPONSE = 32 * 1024 * 1024
+
+
+class RegistryHTTPError(RuntimeError):
+    def __init__(self, status, detail):
+        super().__init__(f"HTTP {status}: {detail}")
+        self.status = status
+
+
+def config_values():
+    with CONFIG_PATH.open("r", encoding="utf-8") as file:
+        return json.load(file)
+
+
+def context_defaults(args):
+    config = config_values()
+    for field in ("project", "requester"):
+        if hasattr(args, field) and getattr(args, field) is None:
+            setattr(args, field, str(config.get(field, "")).strip())
 
 
 def load_config():
-    with CONFIG_PATH.open("r", encoding="utf-8") as file:
-        config = json.load(file)
-
+    config = config_values()
     base_url = str(config.get("baseUrl", "")).strip().rstrip("/")
-    if not base_url:
-        raise RuntimeError(f"baseUrl is required in {CONFIG_PATH}")
+    parsed = urlsplit(base_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise RuntimeError(f"invalid baseUrl in {CONFIG_PATH}")
 
     timeout = int(config.get("timeoutSeconds", 10))
+    if not 1 <= timeout <= 120:
+        raise RuntimeError("timeoutSeconds must be between 1 and 120")
     series = str(config.get("series", "x")).strip()
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", series):
         raise RuntimeError(f"invalid series in {CONFIG_PATH}")
@@ -69,7 +93,8 @@ def request_headers(accept="application/json"):
 
 def request_bytes(method, path, payload=None, accept="application/json"):
     base_url, timeout, series = load_config()
-    if path not in {"/api/v1/version", "/api/v1/skill-version"}:
+    scoped = path not in {"/api/v1/version", "/api/v1/skill-version"}
+    if scoped:
         path = "/api/v1/series/" + quote(series, safe="") + path[len("/api/v1"):]
     body = None
     headers = request_headers(accept)
@@ -82,17 +107,26 @@ def request_bytes(method, path, payload=None, accept="application/json"):
 
     try:
         with urlopen(request, timeout=timeout) as response:
-            return response.read()
+            if scoped and response.headers.get("X-Type-Registry-Series") != series:
+                raise RuntimeError("registry response series mismatch")
+            raw = response.read(MAX_RESPONSE + 1)
+            if len(raw) > MAX_RESPONSE:
+                raise RuntimeError("registry response exceeds size limit")
+            return raw
     except HTTPError as error:
         raw = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {error.code}: {raw}") from error
+        raise RegistryHTTPError(error.code, raw) from error
     except URLError as error:
         raise RuntimeError(f"cannot connect to registry: {error.reason}") from error
 
 
 def request_json(method, path, payload=None):
     raw = request_bytes(method, path, payload)
-    return json.loads(raw.decode("utf-8")) if raw else {}
+    data = json.loads(raw.decode("utf-8")) if raw else {}
+    notice = data.get("skillUpdate") if isinstance(data, dict) else None
+    if notice:
+        print("WARNING: " + str(notice.get("message", "Skill update available")), file=sys.stderr)
+    return data
 
 
 def print_json(data):
@@ -121,6 +155,7 @@ def check_skill_version(command):
         raise RuntimeError(
             f"当前 Skill {current} 低于最低支持版本 {minimum}，禁止执行写操作，请先运行 update"
         )
+    return info
 
 
 def command_namespaces(_):
@@ -149,21 +184,91 @@ def command_search(args):
     print_json(request_json("GET", "/api/v1/types/search?" + urlencode(query)))
 
 
-def command_allocate(args):
+def allocation_payload(args):
     if args.count < 1 or args.count > 100:
         raise RuntimeError("count must be between 1 and 100")
     if args.count > 1 and args.symbol:
         raise RuntimeError("symbol must be empty when count is greater than 1")
-
-    print_json(request_json("POST", "/api/v1/types/allocate-batch", {
-        "namespace": args.namespace,
+    return {
+        "namespace": args.namespace.strip(),
         "count": args.count,
         "project": args.project,
         "symbol": args.symbol,
         "description": args.description,
         "requirement": args.requirement,
         "requester": args.requester,
-    }))
+    }
+
+
+def require_idempotency(info):
+    if info.get("allocationRequestId") is not True:
+        raise RuntimeError("server does not support safe requestId allocation; upgrade server first")
+
+
+def write_pending(payload):
+    base, _, series = load_config()
+    record = {"baseUrl": base, "series": series, "payload": payload}
+    try:
+        fd = os.open(PENDING_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError as error:
+        raise RuntimeError("unresolved allocation exists; run recover before allocating again") from error
+    with os.fdopen(fd, "w", encoding="utf-8") as file:
+        json.dump(record, file, ensure_ascii=False)
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def submit_pending(payload):
+    try:
+        result = request_json("POST", "/api/v1/types/allocate-batch", payload)
+        if not result.get("allocationId") or len(result.get("values", [])) != payload["count"]:
+            raise RuntimeError("incomplete allocation response")
+        if any(item.get("status") != "ACTIVE" for item in result.get("items", [])):
+            raise RuntimeError("allocation is not active")
+    except RegistryHTTPError as error:
+        # Definitive client rejection: no allocation committed for this request.
+        # A conflict during recovery may indicate a revoked prior allocation.
+        if error.status in {400, 404, 409, 426}:
+            PENDING_PATH.unlink(missing_ok=True)
+            print_json({"success": False, "action": "CONFLICT" if error.status == 409 else "BLOCKED",
+                        "requestId": payload["requestId"], "message": str(error)})
+            return None
+        raise RuntimeError(f"UNKNOWN requestId={payload['requestId']}; run recover: {error}") from error
+    except (OSError, ValueError, RuntimeError) as error:
+        raise RuntimeError(f"UNKNOWN requestId={payload['requestId']}; run recover: {error}") from error
+    # Print before clearing the journal so an interrupted process can recover.
+    result["requestId"] = payload["requestId"]
+    result["series"] = load_config()[2]
+    result["action"] = "ALLOCATED"
+    result["success"] = True
+    print_json(result)
+    sys.stdout.flush()
+    PENDING_PATH.unlink(missing_ok=True)
+    return result
+
+
+def allocate_safely(payload, request_id=""):
+    if PENDING_PATH.exists():
+        raise RuntimeError("unresolved allocation exists; run recover first")
+    payload["requestId"] = request_id or uuid.uuid4().hex
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", payload["requestId"]):
+        raise RuntimeError("invalid requestId")
+    write_pending(payload)
+    return 0 if submit_pending(payload) is not None else 2
+
+
+def command_recover(_):
+    if not PENDING_PATH.is_file():
+        raise RuntimeError("no pending allocation to recover")
+    record = json.loads(PENDING_PATH.read_text(encoding="utf-8"))
+    base, _, series = load_config()
+    if record.get("baseUrl") != base or record.get("series") != series:
+        raise RuntimeError("pending allocation belongs to a different server or series")
+    return 0 if submit_pending(record["payload"]) is not None else 2
+
+
+def command_allocate(args):
+    return allocate_safely(allocation_payload(args), args.request_id)
 
 
 def command_revoke(args):
@@ -180,13 +285,113 @@ def command_revoke(args):
     print_json(request_json("POST", path, payload))
 
 
+def validate_value(namespace, value, symbol="", project=""):
+    return request_json("POST", "/api/v1/types/validate", {
+        "namespace": namespace,
+        "value": value,
+        "symbol": symbol,
+        "project": project,
+    })
+
+
 def command_validate(args):
-    print_json(request_json("POST", "/api/v1/types/validate", {
-        "namespace": args.namespace,
-        "value": args.value,
-        "symbol": args.symbol,
-        "project": args.project,
-    }))
+    result = validate_value(args.namespace, args.value, args.symbol, args.project)
+    print_json(result)
+    return 0 if result.get("valid") is True else 2
+
+
+def resolve_active(namespace):
+    result = request_json("GET", "/api/v1/namespaces/resolve?" + urlencode({"q": namespace}))
+    ns = result.get("namespace") or {}
+    if not result.get("matched") or ns.get("status") != "ACTIVE" or not ns.get("code"):
+        raise RuntimeError("namespace is unresolved or inactive; do not guess")
+    return ns["code"]
+
+
+def search_all(namespace, keyword):
+    items = []
+    page = 1
+    while page <= 100:
+        result = request_json("GET", "/api/v1/types/search?" + urlencode({
+            "namespace": namespace, "q": keyword, "page": page, "pageSize": 100,
+        }))
+        batch = result.get("items") or []
+        items.extend(batch)
+        if len(items) >= int(result.get("total", len(items))):
+            return items
+        if not batch:
+            break
+        page += 1
+    raise RuntimeError("search incomplete; manual review required")
+
+
+def command_ensure(args):
+    if PENDING_PATH.exists():
+        raise RuntimeError("unresolved allocation exists; run recover first")
+    args.namespace = resolve_active(args.namespace)
+    if not args.symbol or not args.description:
+        raise RuntimeError("ensure requires a symbol and business description")
+    candidates = {}
+    for query in (args.symbol, args.description):
+        for item in search_all(args.namespace, query):
+            if item.get("status") != "REVOKED":
+                candidates[item["id"]] = item
+    exact = [item for item in candidates.values()
+             if item.get("symbol") == args.symbol
+             and item.get("status") == "ACTIVE"
+             and item.get("description", "").strip() == args.description.strip()
+             and (not args.project or item.get("project", "").casefold() == args.project.casefold())]
+    if len(exact) == 1 and len(candidates) == 1:
+        item = exact[0]
+        verified = validate_value(args.namespace, item["value"], args.symbol, args.project)
+        if verified.get("valid") is True and verified.get("entry", {}).get("id") == item["id"]:
+            print_json({"success": True, "action": "REUSED", "series": load_config()[2],
+                        "namespace": args.namespace, "symbol": args.symbol, "value": item["value"],
+                        "values": [item["value"]], "entry": item})
+            return 0
+    if candidates:
+        print_json({"success": False, "action": "CONFLICT", "series": load_config()[2],
+                    "namespace": args.namespace, "candidates": list(candidates.values()),
+                    "message": "manual review required; do not allocate or revoke candidates"})
+        return 2
+    args.count = 1
+    return allocate_safely(allocation_payload(args), args.request_id)
+
+
+def command_validate_batch(args):
+    namespace = resolve_active(args.namespace)
+    values = [int(value.strip()) for value in args.values.split(",")]
+    if not 1 <= len(values) <= 100 or len(values) != len(set(values)):
+        raise RuntimeError("provide 1-100 distinct values")
+    results = [{"value": value, **validate_value(namespace, value, project=args.project)} for value in values]
+    valid = all(item.get("valid") is True for item in results)
+    print_json({"valid": valid, "series": load_config()[2], "namespace": namespace, "items": results})
+    return 0 if valid else 2
+
+
+def command_doctor(_):
+    base, timeout, series = load_config()
+    info = fetch_skill_version()
+    namespaces = request_json("GET", "/api/v1/namespaces")
+    config = config_values()
+    print_json({"ok": True, "baseUrl": base, "series": series, "project": config.get("project", ""),
+                "requester": config.get("requester", ""), "timeoutSeconds": timeout,
+                "localVersion": local_version(), "server": info,
+                "namespaceCount": len(namespaces.get("items", [])), "pendingAllocation": PENDING_PATH.exists()})
+
+
+def command_audit(args):
+    from java_audit import scan_constants
+    namespace = resolve_active(args.namespace)
+    entries, skipped = scan_constants(Path(args.file).read_text(encoding="utf-8"))
+    results = []
+    for symbol, value in entries:
+        result = validate_value(namespace, value, symbol, args.project)
+        results.append({"symbol": symbol, "value": value, **result})
+    valid = bool(results) and not skipped and all(item.get("valid") is True for item in results)
+    print_json({"valid": valid, "series": load_config()[2], "namespace": namespace,
+                "items": results, "skipped": skipped, "readOnly": True})
+    return 0 if valid else 2
 
 
 def command_version(_):
@@ -199,12 +404,18 @@ def command_version(_):
 def safe_skill_members(archive):
     prefix = "type-registry/"
     members = []
+    seen = set()
+    size = 0
     for info in archive.infolist():
         if info.is_dir() or not info.filename.startswith(prefix):
             continue
         relative = Path(info.filename[len(prefix):])
-        if not relative.parts or relative.is_absolute() or ".." in relative.parts:
+        if not relative.parts or relative.is_absolute() or ".." in relative.parts or "\\" in info.filename or relative in seen:
             raise RuntimeError(f"unsafe skill package entry: {info.filename}")
+        seen.add(relative)
+        size += info.file_size
+        if size > MAX_RESPONSE or len(members) >= 200:
+            raise RuntimeError("skill package exceeds size or member limit")
         members.append((info, relative))
     return members
 
@@ -259,13 +470,24 @@ def command_update(_):
             if package_config.get("series") != bound_series:
                 raise RuntimeError("skill update package is bound to a different series")
 
-            for source in temp_skill.rglob("*"):
-                if not source.is_file():
-                    continue
-                relative = source.relative_to(temp_skill)
-                target = SKILL_DIR / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
+            if PENDING_PATH.exists():
+                raise RuntimeError("recover pending allocation before updating")
+            # Preserve the installed server, series and project context, not package defaults.
+            package_config.update(config_values())
+            (temp_skill / "config.json").write_text(json.dumps(package_config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            # Stage on the same filesystem. Keep a complete backup until activation succeeds.
+            with tempfile.TemporaryDirectory(prefix=".type-registry-stage-", dir=SKILL_DIR.parent) as staging:
+                replacement = Path(staging) / "replacement"
+                shutil.copytree(SKILL_DIR, replacement)
+                shutil.copytree(temp_skill, replacement, dirs_exist_ok=True)
+                backup = SKILL_DIR.with_name(SKILL_DIR.name + ".backup-" + uuid.uuid4().hex)
+                SKILL_DIR.rename(backup)
+                try:
+                    replacement.rename(SKILL_DIR)
+                except BaseException:
+                    backup.rename(SKILL_DIR)
+                    raise
+                shutil.rmtree(backup)
 
     print_json({
         "updated": True,
@@ -292,33 +514,62 @@ def build_parser():
     search = commands.add_parser("search")
     search.add_argument("keyword", nargs="?", default="")
     search.add_argument("--namespace", default="")
-    search.add_argument("--project", default="")
+    search.add_argument("--project", default=None)
     search.add_argument("--limit", type=int, default=50)
     search.set_defaults(handler=command_search)
 
     allocate = commands.add_parser("allocate")
     allocate.add_argument("--namespace", required=True)
     allocate.add_argument("--count", type=int, default=1)
-    allocate.add_argument("--project", default="")
+    allocate.add_argument("--project", default=None)
     allocate.add_argument("--symbol", default="")
     allocate.add_argument("--description", default="")
     allocate.add_argument("--requirement", default="")
-    allocate.add_argument("--requester", default="")
+    allocate.add_argument("--requester", default=None)
+    allocate.add_argument("--request-id", default="")
     allocate.set_defaults(handler=command_allocate)
 
     revoke = commands.add_parser("revoke")
     revoke.add_argument("--id", type=int, default=0)
     revoke.add_argument("--allocation", default="")
     revoke.add_argument("--reason", default="")
-    revoke.add_argument("--requester", default="")
+    revoke.add_argument("--requester", default=None)
     revoke.set_defaults(handler=command_revoke)
 
     validate = commands.add_parser("validate")
     validate.add_argument("--namespace", required=True)
     validate.add_argument("--value", type=int, required=True)
     validate.add_argument("--symbol", default="")
-    validate.add_argument("--project", default="")
+    validate.add_argument("--project", default=None)
     validate.set_defaults(handler=command_validate)
+
+    ensure = commands.add_parser("ensure")
+    ensure.add_argument("--namespace", required=True)
+    ensure.add_argument("--symbol", required=True)
+    ensure.add_argument("--description", required=True)
+    ensure.add_argument("--project", default=None)
+    ensure.add_argument("--requester", default=None)
+    ensure.add_argument("--requirement", default="")
+    ensure.add_argument("--request-id", default="")
+    ensure.set_defaults(handler=command_ensure)
+
+    recover = commands.add_parser("recover")
+    recover.set_defaults(handler=command_recover)
+
+    batch = commands.add_parser("validate-batch")
+    batch.add_argument("--namespace", required=True)
+    batch.add_argument("--values", required=True)
+    batch.add_argument("--project", default=None)
+    batch.set_defaults(handler=command_validate_batch)
+
+    doctor = commands.add_parser("doctor")
+    doctor.set_defaults(handler=command_doctor)
+
+    audit = commands.add_parser("audit")
+    audit.add_argument("--namespace", required=True)
+    audit.add_argument("--file", required=True)
+    audit.add_argument("--project", default=None)
+    audit.set_defaults(handler=command_audit)
 
     version = commands.add_parser("version")
     version.set_defaults(handler=command_version)
@@ -333,9 +584,12 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
     try:
-        if args.command not in {"version", "update"}:
-            check_skill_version(args.command)
-        args.handler(args)
+        context_defaults(args)
+        if args.command in WRITE_COMMANDS:
+            info = check_skill_version(args.command)
+            if args.command in {"allocate", "ensure", "recover"}:
+                require_idempotency(info)
+        return args.handler(args) or 0
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError, zipfile.BadZipFile) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -3,21 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>X系列类型中心</title>
+  <title>全局类型中心</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark">X</div>
+        <div class="brand-mark">T</div>
         <div>
-          <h1>X系列类型中心</h1>
+          <h1>全局类型中心</h1>
           <span id="brandMeta">跨项目全局类型注册中心 · author by openai,hc · v1.1.0</span>
         </div>
       </div>
 
       <div class="topbar-actions">
+        <label>当前系列 <select id="seriesSelect" aria-label="当前系列" disabled></select></label>
+        <button id="createSeriesButton" class="secondary-button" type="button">新增系列</button>
+        <button id="editSeriesButton" class="secondary-button" type="button" disabled>管理系列</button>
         <a
           id="skillDownloadButton"
           class="download-button disabled"

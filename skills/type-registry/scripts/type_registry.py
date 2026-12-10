@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -26,7 +27,10 @@ def load_config():
         raise RuntimeError(f"baseUrl is required in {CONFIG_PATH}")
 
     timeout = int(config.get("timeoutSeconds", 10))
-    return base_url, timeout
+    series = str(config.get("series", "x")).strip()
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", series):
+        raise RuntimeError(f"invalid series in {CONFIG_PATH}")
+    return base_url, timeout, series
 
 
 def load_manifest():
@@ -64,7 +68,9 @@ def request_headers(accept="application/json"):
 
 
 def request_bytes(method, path, payload=None, accept="application/json"):
-    base_url, timeout = load_config()
+    base_url, timeout, series = load_config()
+    if path not in {"/api/v1/version", "/api/v1/skill-version"}:
+        path = "/api/v1/series/" + quote(series, safe="") + path.removeprefix("/api/v1")
     body = None
     headers = request_headers(accept)
 

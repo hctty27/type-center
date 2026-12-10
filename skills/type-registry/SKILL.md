@@ -180,3 +180,8 @@ python3 <skill-dir>/scripts/type_registry.py validate \
 9. 完成修改后调用 `validate`；批量申请的值不传 symbol。
 10. 客户端出现版本升级提示时按提示执行 `update`；如果属于强制升级，升级并重新读取 `SKILL.md` 前不得继续申请或撤回。
 11. `resolve` 未命中或 Registry 不可访问时不得自行猜测 Namespace 或新值，应明确报告无法安全处理。
+
+
+## 系列绑定
+
+`config.json` 的 `series` 指定当前类型注册空间（例如 `x` 或 `fengshen`）。从 Web 对应系列下载 Skill 后直接使用，不需要 AI 自行推断或修改系列。所有业务命令和更新包都使用该系列；不同系列的同名 Namespace 可以拥有不同数值。不要为解决冲突而切换系列。

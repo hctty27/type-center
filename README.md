@@ -455,3 +455,17 @@ x-type-center version
 - `REVOKED` value 只允许由 Registry 后续 `allocate` 自动复用；历史天然空洞也不能手工认领。
 - Web、服务端和 Skill 使用同一个 X Type Center 产品版本。发布任何需要版本变化的修改时统一升级产品版本，并确保 `manifest.json` 与产品版本一致；`minSupportedVersion` 只表示旧 Skill 的最低兼容门槛。
 - API 本身不做应用层鉴权；生产环境建议仅暴露在公司内网/VPN，或由统一网关/SSO 控制访问范围。
+
+
+## 多系列注册空间（1.2.0）
+
+系统预置 `x`（X系列）和 `fengshen`（封神系列）。系列与原有 Project 不同：系列拥有独立的 Namespace、别名、预留区间、分配游标、类型记录及项目候选；Project 仍是系列内可选的业务归属。封神系列初始没有 Namespace，需要登记真实的类型定义和已有占用后再分配。
+
+- Web 顶部切换、创建或编辑系列；切换会重新加载页面，避免跨系列操作旧表单。
+- 业务 API 使用 `/api/v1/series/{series}/...`，例如 `/api/v1/series/fengshen/namespaces`。原有无系列 API 固定指向 X 系列，不随 Web 选择变化。
+- `GET /api/v1/series` 列表；`POST /api/v1/series` 创建（code/name/description）；`PUT /api/v1/series/{series}` 更新（name/description/status）。停用系列拒绝业务 API；默认 X 系列不允许停用。
+- CLI 通过 `TYPE_REGISTRY_SERIES=fengshen` 指定系列；默认 x。
+- 按当前系列下载 AI Skill，配置中写入 `series`；Skill 的查询、申请、撤回、校验和更新使用绑定的系列。旧版 Skill 仍仅可访问 X 系列。
+- 数据库新增 series 表；type_namespaces、projects 增加 series_id 和复合唯一键，type_entries 仍通过 namespace_id 关联。现有记录保持主键、数值和历史并归入 X 系列。
+- 升级前备份 MySQL，停止旧实例；先在副本验证迁移、并发及撤回隔离。升级后不应直接回滚旧二进制，应配套恢复数据库备份。
+- 这是业务隔离，不是认证或访问控制。跨系列协议如需共享数值空间，应继续使用同一个系列。

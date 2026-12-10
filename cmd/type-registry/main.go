@@ -17,6 +17,7 @@ import (
 
 type client struct {
 	baseURL string
+	series  string
 	http    *http.Client
 }
 
@@ -27,6 +28,7 @@ func main() {
 	}
 	c := client{
 		baseURL: strings.TrimRight(env("TYPE_REGISTRY_URL", "http://127.0.0.1:8080"), "/"),
+		series:  env("TYPE_REGISTRY_SERIES", "x"),
 		http:    &http.Client{Timeout: 10 * time.Second},
 	}
 
@@ -146,8 +148,12 @@ func validate(c client, args []string) error {
 	})
 }
 
+func (c client) scopedPath(path string) string {
+	return "/api/v1/series/" + url.PathEscape(c.series) + strings.TrimPrefix(path, "/api/v1")
+}
+
 func (c client) get(path string) error {
-	req, err := http.NewRequest(http.MethodGet, c.baseURL+path, nil)
+	req, err := http.NewRequest(http.MethodGet, c.baseURL+c.scopedPath(path), nil)
 	if err != nil {
 		return err
 	}
@@ -159,7 +165,7 @@ func (c client) post(path string, payload any) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, c.baseURL+c.scopedPath(path), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

@@ -24,8 +24,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t files < <(find ./cmd ./internal ./web -name '*.go' -print0 | xargs -0 gofmt -l)
-          if (( ${#files[@]} > 0 )); then
+          unformatted=$(find ./cmd ./internal ./web -name '*.go' -print0 | xargs -0 gofmt -l)
+          if [[ -n "$unformatted" ]]; then
+            mapfile -t files <<< "$unformatted"
             printf 'Unformatted Go files:\n'
             printf '  %s\n' "${files[@]}"
             for file in "${files[@]}"; do

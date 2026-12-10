@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,45 @@ func main() {
 		baseURL: strings.TrimRight(env("TYPE_REGISTRY_URL", "http://127.0.0.1:8080"), "/"),
 		series:  env("TYPE_REGISTRY_SERIES", "x"),
 		http:    &http.Client{Timeout: 10 * time.Second},
+	}
+
+	if valid, _ := regexp.MatchString(`^[a-z][a-z0-9_-]{0,63}package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type client struct {
+	baseURL string
+	series  string
+	http    *http.Client
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	c := client{
+		baseURL: strings.TrimRight(env("TYPE_REGISTRY_URL", "http://127.0.0.1:8080"), "/"),
+		series:  env("TYPE_REGISTRY_SERIES", "x"),
+		http:    &http.Client{Timeout: 10 * time.Second},
+	}
+, c.series); !valid {
+		fmt.Fprintln(os.Stderr, "invalid TYPE_REGISTRY_SERIES")
+		os.Exit(2)
 	}
 
 	var err error

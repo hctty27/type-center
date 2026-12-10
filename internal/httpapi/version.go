@@ -183,7 +183,7 @@ func semanticVersionNumbers(value string) ([3]int, bool) {
 func (a *API) withSkillVersionNotice(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		currentVersion, isSkill := requestSkillVersion(r)
-		if !isSkill || (strings.HasPrefix(r.URL.Path, "/api/v1/skill-") || strings.HasSuffix(r.URL.Path, "/skill-package")) || r.URL.Path == "/api/v1/version" {
+		if !isSkill || strings.HasPrefix(r.URL.Path, "/api/v1/skill-") || strings.HasSuffix(r.URL.Path, "/skill-package") || r.URL.Path == "/api/v1/version" {
 			next.ServeHTTP(w, r)
 			return
 		}

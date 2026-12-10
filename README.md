@@ -14,7 +14,7 @@ Registry 是唯一事实源，代码常量不是分配依据。
 ## 能力
 
 - Namespace 列表、当前最大值、下一个可分配值
-- Namespace 全局别名与标准名称解析
+- 系列内 Namespace 别名与标准名称解析
 - 全局/按 Namespace 搜索
 - 原子申请新类型
 - 项目预留区间
@@ -32,7 +32,7 @@ Registry 是唯一事实源，代码常量不是分配依据。
 分配事务会锁定 `type_namespaces` 对应记录：
 
 ```sql
-SELECT ... FROM type_namespaces WHERE code = ? FOR UPDATE;
+SELECT ... FROM type_namespaces WHERE series_id = ? AND code = ? FOR UPDATE;
 ```
 
 同一个 Namespace 的并发申请被串行化。数据库同时使用：
@@ -79,7 +79,7 @@ export TYPE_REGISTRY_DSN='type_center:type_center@tcp(127.0.0.1:3306)/x_type_cen
 go run ./cmd/x-type-center server
 ```
 
-服务启动时自动执行幂等 DDL。旧库会先校验并迁移数据，再收敛为 3 张业务表；新库直接创建 3 表结构。撤回记录保留历史，但其 value/symbol 不再占用唯一键。
+服务启动时自动执行幂等 DDL。旧库会先校验并迁移数据，再收敛为 4 张业务表；新库直接创建 4 表结构。撤回记录保留历史，但其 value/symbol 不再占用唯一键。
 
 ## 单二进制部署
 
@@ -379,9 +379,10 @@ type-registry-skill.zip.sha256
 
 ## 数据模型
 
-数据库最终只保留 3 张业务表：
+数据库最终只保留 4 张业务表：
 
 ```text
+series
 type_namespaces
 type_entries
 projects
@@ -420,7 +421,7 @@ Namespace 别名和项目预留区间直接作为 JSON 保存：
 新版本启动或执行 `x-type-center migrate` 时：
 
 ```text
-创建/补齐 3 表字段
+创建/补齐 4 表字段
 ↓
 迁移 Namespace 别名与预留区间
 ↓

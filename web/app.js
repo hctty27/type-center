@@ -36,6 +36,7 @@ const $ = (id) => document.getElementById(id);
 
 function seriesPath(path) {
   if (!/^\/api\/v1\/(namespaces|projects|types|allocations|skill-package)(\/|\?|$)/.test(path)) return path;
+  if (!/^[a-z][a-z0-9_-]{0,63}$/.test(state.series)) throw new Error('无效的系列编码');
   return '/api/v1/series/' + encodeURIComponent(state.series) + path.slice('/api/v1'.length);
 }
 
@@ -53,7 +54,7 @@ async function loadVersionInfo() {
   const meta = $('brandMeta');
   try {
     const data = await api('/api/v1/version', { cache: 'no-store' });
-    const version = data.version || '1.1.0';
+    const version = data.version || '1.2.0';
     meta.textContent = '跨项目全局类型注册中心 · author by openai,hc · v' + version;
     meta.title = [
       '版本：' + version,

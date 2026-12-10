@@ -70,7 +70,7 @@ def request_headers(accept="application/json"):
 def request_bytes(method, path, payload=None, accept="application/json"):
     base_url, timeout, series = load_config()
     if path not in {"/api/v1/version", "/api/v1/skill-version"}:
-        path = "/api/v1/series/" + quote(series, safe="") + path.removeprefix("/api/v1")
+        path = "/api/v1/series/" + quote(series, safe="") + path[len("/api/v1"):]
     body = None
     headers = request_headers(accept)
 
@@ -252,6 +252,12 @@ def command_update(_):
                 raise RuntimeError(
                     f"skill package version mismatch: package={package_version}, latest={latest}"
                 )
+
+            _, _, bound_series = load_config()
+            with (temp_skill / "config.json").open("r", encoding="utf-8") as file:
+                package_config = json.load(file)
+            if package_config.get("series") != bound_series:
+                raise RuntimeError("skill update package is bound to a different series")
 
             for source in temp_skill.rglob("*"):
                 if not source.is_file():

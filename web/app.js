@@ -168,9 +168,6 @@ async function loadNamespaces() {
   $('workspaceMeta').textContent = '加载中...';
   const data = await api('/api/v1/namespaces');
   state.namespaces = data.items || [];
-  $('metricNamespaces').textContent = state.namespaces.length.toLocaleString();
-  $('metricActive').textContent = state.namespaces.filter((ns) => ns.status === 'ACTIVE').length.toLocaleString();
-  $('metricEntries').textContent = state.namespaces.reduce((sum, ns) => sum + Number(ns.usedCount || 0), 0).toLocaleString();
 
   if (state.selectedNamespace && !state.namespaces.some((ns) => ns.code === state.selectedNamespace && ns.status === 'ACTIVE')) {
     state.selectedNamespace = '';
@@ -183,7 +180,6 @@ async function loadNamespaces() {
 async function loadProjects() {
   const data = await api('/api/v1/projects');
   state.projects = data.items || [];
-  $('metricProjects').textContent = state.projects.length.toLocaleString();
 
   if (!$('projectOptions').hidden) {
     openProjectCombo();

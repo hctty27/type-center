@@ -15,9 +15,9 @@ import (
 	"time"
 
 	mysqlDriver "github.com/go-sql-driver/mysql"
-	"github.com/hctty27/x-type-center/internal/model"
-	"github.com/hctty27/x-type-center/internal/service"
-	"github.com/hctty27/x-type-center/internal/store"
+	"github.com/hctty27/type-center/internal/model"
+	"github.com/hctty27/type-center/internal/service"
+	"github.com/hctty27/type-center/internal/store"
 )
 
 func TestSeriesRouteRegistration(t *testing.T) {

@@ -14,7 +14,7 @@ func TestBuildSkillPackageInjectsBaseURL(t *testing.T) {
 	t.Parallel()
 
 	path := createSkillPackage(t, "http://127.0.0.1:8080")
-	data, _, err := buildSkillPackage(path, "https://x-type-center.internal/", "fengshen")
+	data, _, err := buildSkillPackage(path, "https://type-center.internal/", "fengshen")
 	if err != nil {
 		t.Fatalf("build skill package: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestBuildSkillPackageInjectsBaseURL(t *testing.T) {
 	if got := config["series"]; got != "fengshen" {
 		t.Fatalf("series = %v, want fengshen", got)
 	}
-	if got := config["baseUrl"]; got != "https://x-type-center.internal" {
+	if got := config["baseUrl"]; got != "https://type-center.internal" {
 		t.Fatalf("baseUrl = %v", got)
 	}
 	if got := config["timeoutSeconds"]; got != float64(10) {

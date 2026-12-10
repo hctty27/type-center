@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hctty27/x-type-center/internal/product"
+	"github.com/hctty27/type-center/internal/product"
 )
 
 const (
@@ -212,7 +212,7 @@ func (a *API) withSkillVersionNotice(next http.Handler) http.Handler {
 		}
 		if currentVersion == "" {
 			notice["currentVersion"] = "legacy"
-			notice["message"] = "检测到旧版 Type Registry Skill，请从 X系列类型中心重新下载技能包；新版后续可直接执行 update。"
+			notice["message"] = "检测到旧版 Type Registry Skill，请从全局类型中心对应系列重新下载技能包；新版后续可直接执行 update。"
 		} else {
 			notice["message"] = "Type Registry Skill 有新版本，请执行 type_registry.py update。"
 		}
@@ -261,6 +261,10 @@ func requestSkillVersion(r *http.Request) (string, bool) {
 	if strings.HasPrefix(userAgent, "Python-urllib/") {
 		return "", true
 	}
+	if strings.HasPrefix(userAgent, "type-center-skill/") {
+		return strings.TrimPrefix(userAgent, "type-center-skill/"), true
+	}
+	// Keep recognizing agents installed before the product rename.
 	if strings.HasPrefix(userAgent, "x-type-center-skill/") {
 		return strings.TrimPrefix(userAgent, "x-type-center-skill/"), true
 	}

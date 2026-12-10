@@ -11,7 +11,7 @@ import (
 
 	mysqlDriver "github.com/go-sql-driver/mysql"
 
-	"github.com/hctty27/x-type-center/internal/model"
+	"github.com/hctty27/type-center/internal/model"
 )
 
 var (

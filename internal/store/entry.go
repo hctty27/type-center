@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hctty27/x-type-center/internal/model"
+	"github.com/hctty27/type-center/internal/model"
 )
 
 func (s *MySQL) SearchEntries(ctx context.Context, params model.SearchParams) (model.SearchResult, error) {

@@ -122,7 +122,7 @@ def request_headers(accept="application/json"):
     version = local_version()
     return {
         "Accept": accept,
-        "User-Agent": f"x-type-center-skill/{version}",
+        "User-Agent": f"type-center-skill/{version}",
         "X-Type-Registry-Skill-Version": version,
     }
 
@@ -539,7 +539,7 @@ def command_update(_):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="X Type Center Skill client")
+    parser = argparse.ArgumentParser(description="Type Center Skill client")
     commands = parser.add_subparsers(dest="command", required=True)
 
     namespaces = commands.add_parser("namespaces")

@@ -1,6 +1,6 @@
 # Type Center v1.4.0 命名迁移
 
-本次统一产品名称为 Type Center，仓库目标名称为 `hctty27/type-center`，Go Module 为 `github.com/hctty27/type-center`。保留 `type-registry` CLI、Skill 名称、HTTP 路由、全部 `TYPE_REGISTRY_*` 环境变量和最低兼容 Skill 版本 1.1.0。数据库 schema 不因重命名变化。
+本次统一产品名称为 Type Center，仓库已正式重命名为 `hctty27/type-center`，Go Module 为 `github.com/hctty27/type-center`。保留 `type-registry` CLI、Skill 名称、HTTP 路由、全部 `TYPE_REGISTRY_*` 环境变量和最低兼容 Skill 版本 1.1.0。数据库 schema 不因重命名变化。
 
 ## 升级前
 
@@ -67,11 +67,11 @@ Compose 和无显式 DSN 的服务仍保留旧数据库默认名以防误连空�
 
 ## 验收
 
-检查 /healthz、/api/v1/version、/api/v1/skill-version（packageReady 应为 true）、各系列历史数据及类型申请记录。已有 Skill 先升级服务端，再执行 update 和 doctor；保持原系列和项目配置。原 User-Agent 仍被识别。
+检查 `/healthz`、`/api/v1/version`、`/api/v1/skill-version`（已配置匹配版本的 Skill ZIP 时，`packageReady` 应为 true），并核对各系列历史数据及类型申请记录。已有 Skill 先升级服务端，再执行 update 和 doctor；保持原系列和项目配置。原 User-Agent 仍被识别。
 
 ## GitHub 仓库重命名
 
-合并并确认 CI 后，在仓库 Settings → General → Repository name 中改名为 type-center。现有克隆更新 remote：
+GitHub 仓库已重命名为 `hctty27/type-center`。已有本地克隆更新 remote：
 
 ```bash
 git remote set-url origin https://github.com/hctty27/type-center.git

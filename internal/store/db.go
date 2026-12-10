@@ -68,6 +68,9 @@ func (s *MySQL) Migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, string(content)); err != nil {
 		return fmt.Errorf("apply migration 001_init.sql: %w", err)
 	}
+	if err := s.upgradeSeriesSchema(ctx); err != nil {
+		return fmt.Errorf("upgrade series schema: %w", err)
+	}
 	if err := s.upgradeLegacySchema(ctx); err != nil {
 		return fmt.Errorf("upgrade legacy schema: %w", err)
 	}
@@ -481,10 +484,10 @@ func (s *MySQL) migrateLegacyRevocations(ctx context.Context) error {
 
 func (s *MySQL) backfillProjects(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT IGNORE INTO projects(name)
-		SELECT DISTINCT TRIM(project)
-		FROM type_entries
-		WHERE TRIM(project) <> ''`); err != nil {
+		INSERT IGNORE INTO projects(series_id, name)
+		SELECT DISTINCT n.series_id, TRIM(e.project)
+		FROM type_entries e JOIN type_namespaces n ON n.id = e.namespace_id
+		WHERE TRIM(e.project) <> ''`); err != nil {
 		return fmt.Errorf("backfill projects from entries: %w", err)
 	}
 	exists, err := s.tableExists(ctx, "reserved_ranges")
@@ -493,10 +496,10 @@ func (s *MySQL) backfillProjects(ctx context.Context) error {
 	}
 	if exists {
 		if _, err := s.db.ExecContext(ctx, `
-			INSERT IGNORE INTO projects(name)
-			SELECT DISTINCT TRIM(project)
-			FROM reserved_ranges
-			WHERE TRIM(project) <> ''`); err != nil {
+			INSERT IGNORE INTO projects(series_id, name)
+			SELECT DISTINCT n.series_id, TRIM(r.project)
+			FROM reserved_ranges r JOIN type_namespaces n ON n.id = r.namespace_id
+			WHERE TRIM(r.project) <> ''`); err != nil {
 			return fmt.Errorf("backfill projects from legacy reserved ranges: %w", err)
 		}
 	}

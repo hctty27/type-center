@@ -1,4 +1,6 @@
 const state = {
+  series: new URLSearchParams(window.location.search).get('series') || 'x',
+  seriesItems: [],
   namespaces: [],
   filteredNamespaces: [],
   namespacePage: 1,
@@ -32,11 +34,17 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+function seriesPath(path) {
+  if (!/^\/api\/v1\/(namespaces|projects|types|allocations|skill-package)(\/|\?|$)/.test(path)) return path;
+  if (!/^[a-z][a-z0-9_-]{0,63}$/.test(state.series)) throw new Error('无效的系列编码');
+  return '/api/v1/series/' + encodeURIComponent(state.series) + path.slice('/api/v1'.length);
+}
+
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (options.body) headers['Content-Type'] = 'application/json';
 
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(seriesPath(path), { ...options, headers });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status));
   return body;
@@ -46,7 +54,7 @@ async function loadVersionInfo() {
   const meta = $('brandMeta');
   try {
     const data = await api('/api/v1/version', { cache: 'no-store' });
-    const version = data.version || '1.1.0';
+    const version = data.version || '1.2.0';
     meta.textContent = '跨项目全局类型注册中心 · author by openai,hc · v' + version;
     meta.title = [
       '版本：' + version,
@@ -64,14 +72,14 @@ async function loadSkillPackageAvailability() {
   const button = $('skillDownloadButton');
 
   try {
-    const response = await fetch('/api/v1/skill-package', {
+    const response = await fetch(seriesPath('/api/v1/skill-package'), {
       method: 'HEAD',
       cache: 'no-store'
     });
 
     if (!response.ok) throw new Error('skill package unavailable');
 
-    button.href = '/api/v1/skill-package';
+    button.href = seriesPath('/api/v1/skill-package');
     button.setAttribute('download', '');
     button.classList.remove('disabled');
     button.removeAttribute('aria-disabled');
@@ -1096,9 +1104,70 @@ $('entryPageSize').addEventListener('change', (event) => {
   });
 });
 
-loadVersionInfo();
-loadSkillPackageAvailability();
-loadNamespaces().catch(showMainError);
-loadProjects().catch((error) => {
-  renderAllocationError('项目列表加载失败：' + error.message);
+function goToSeries(code) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('series', code);
+  window.location.assign(url.toString());
+}
+
+async function loadSeries() {
+  const data = await api('/api/v1/series');
+  state.seriesItems = data.items || [];
+  const select = $('seriesSelect');
+  const current = state.seriesItems.find((item) => item.code === state.series);
+  select.replaceChildren();
+  if (!current) {
+    const option = new Option('未知系列：' + state.series, state.series);
+    option.disabled = true;
+    select.add(option);
+  }
+  for (const item of state.seriesItems) {
+    select.add(new Option(item.name + (item.status !== 'ACTIVE' ? '（停用）' : ''), item.code));
+  }
+  select.value = state.series;
+  select.disabled = false;
+  $('editSeriesButton').disabled = !current;
+  if (!current || current.status !== 'ACTIVE') throw new Error('当前系列不存在或已停用，请切换系列');
+  document.title = current.name + ' · 全局类型中心';
+}
+
+$('seriesSelect').addEventListener('change', (event) => goToSeries(event.target.value));
+$('createSeriesButton').addEventListener('click', async () => {
+  const code = window.prompt('系列编码（小写字母开头，可包含数字、下划线、短横线）');
+  if (code === null) return;
+  const name = window.prompt('系列名称');
+  if (name === null) return;
+  const description = window.prompt('系列描述（可选）', '');
+  if (description === null) return;
+  try {
+    const item = await api('/api/v1/series', { method: 'POST', body: JSON.stringify({ code, name, description }) });
+    goToSeries(item.code);
+  } catch (error) {
+    window.alert(error.message);
+  }
 });
+$('editSeriesButton').addEventListener('click', async () => {
+  const item = state.seriesItems.find((series) => series.code === state.series);
+  if (!item) return;
+  const name = window.prompt('系列名称', item.name);
+  if (name === null) return;
+  const description = window.prompt('系列描述', item.description || '');
+  if (description === null) return;
+  const status = window.prompt('状态：ACTIVE（启用）或 DEPRECATED（停用）', item.status);
+  if (status === null) return;
+  try {
+    await api('/api/v1/series/' + encodeURIComponent(item.code), { method: 'PUT', body: JSON.stringify({ name, description, status }) });
+    goToSeries(item.code);
+  } catch (error) {
+    window.alert(error.message);
+  }
+});
+
+loadVersionInfo();
+loadSeries().then(() => {
+  loadSkillPackageAvailability();
+  loadNamespaces().catch(showMainError);
+  loadProjects().catch((error) => {
+    renderAllocationError('项目列表加载失败：' + error.message);
+  });
+}).catch(showMainError);

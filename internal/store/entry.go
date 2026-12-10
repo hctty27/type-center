@@ -25,7 +25,8 @@ func (s *MySQL) SearchEntries(ctx context.Context, params model.SearchParams) (m
 
 	var where []string
 	var args []any
-	where = append(where, "1=1")
+	where = append(where, "n.series_id = ?")
+	args = append(args, seriesID(ctx))
 	if params.Namespace != "" {
 		where = append(where, "n.code = ?")
 		args = append(args, params.Namespace)
@@ -89,7 +90,7 @@ func (s *MySQL) GetEntry(ctx context.Context, namespace string, value int64) (mo
 		       e.created_at
 		FROM type_entries e
 		JOIN type_namespaces n ON n.id = e.namespace_id
-		WHERE n.code = ? AND e.value = ? AND e.status <> 'REVOKED'`, namespace, value)
+		WHERE n.series_id = ? AND n.code = ? AND e.value = ? AND e.status <> 'REVOKED'`, seriesID(ctx), namespace, value)
 	entry, err := scanEntry(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.TypeEntry{}, ErrNotFound
@@ -108,7 +109,7 @@ func (s *MySQL) GetEntryByID(ctx context.Context, id int64) (model.TypeEntry, er
 		       e.created_at
 		FROM type_entries e
 		JOIN type_namespaces n ON n.id = e.namespace_id
-		WHERE e.id = ?`, id)
+		WHERE n.series_id = ? AND e.id = ?`, seriesID(ctx), id)
 	entry, err := scanEntry(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.TypeEntry{}, ErrNotFound
@@ -250,7 +251,7 @@ func (s *MySQL) RevokeEntry(ctx context.Context, id int64, requester, reason, cl
 	defer tx.Rollback()
 
 	var namespaceID int64
-	if err := tx.QueryRowContext(ctx, `SELECT namespace_id FROM type_entries WHERE id = ?`, id).Scan(&namespaceID); errors.Is(err, sql.ErrNoRows) {
+	if err := tx.QueryRowContext(ctx, `SELECT e.namespace_id FROM type_entries e JOIN type_namespaces n ON n.id = e.namespace_id WHERE n.series_id = ? AND e.id = ?`, seriesID(ctx), id).Scan(&namespaceID); errors.Is(err, sql.ErrNoRows) {
 		return model.TypeEntry{}, ErrNotFound
 	} else if err != nil {
 		return model.TypeEntry{}, fmt.Errorf("find entry namespace for revoke: %w", err)
@@ -312,10 +313,10 @@ func (s *MySQL) RevokeAllocation(ctx context.Context, allocationID, requester, r
 
 	var namespaceID int64
 	err = tx.QueryRowContext(ctx, `
-		SELECT namespace_id
-		FROM type_entries
-		WHERE allocation_id = ?
-		LIMIT 1`, allocationID).Scan(&namespaceID)
+		SELECT e.namespace_id
+		FROM type_entries e JOIN type_namespaces n ON n.id = e.namespace_id
+		WHERE n.series_id = ? AND e.allocation_id = ?
+		LIMIT 1`, seriesID(ctx), allocationID).Scan(&namespaceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -335,9 +336,9 @@ func (s *MySQL) RevokeAllocation(ctx context.Context, allocationID, requester, r
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, status, value
 		FROM type_entries
-		WHERE allocation_id = ?
+		WHERE namespace_id = ? AND allocation_id = ?
 		ORDER BY id
-		FOR UPDATE`, allocationID)
+		FOR UPDATE`, namespaceID, allocationID)
 	if err != nil {
 		return nil, fmt.Errorf("list allocation entries for revoke: %w", err)
 	}
@@ -405,8 +406,8 @@ func (s *MySQL) ListAllocationEntries(ctx context.Context, allocationID string) 
 		       e.created_at
 		FROM type_entries e
 		JOIN type_namespaces n ON n.id = e.namespace_id
-		WHERE e.allocation_id = ?
-		ORDER BY e.id`, allocationID)
+		WHERE n.series_id = ? AND e.allocation_id = ?
+		ORDER BY e.id`, seriesID(ctx), allocationID)
 	if err != nil {
 		return nil, fmt.Errorf("list allocation entries: %w", err)
 	}

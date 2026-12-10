@@ -17,7 +17,8 @@ func (s *MySQL) ListProjects(ctx context.Context) ([]model.Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, created_at, updated_at
 		FROM projects
-		ORDER BY name`)
+		WHERE series_id = ?
+		ORDER BY name`, seriesID(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
@@ -40,7 +41,8 @@ func (s *MySQL) ListNamespaces(ctx context.Context) ([]model.Namespace, error) {
 		       (SELECT MAX(e.value) FROM type_entries e WHERE e.namespace_id = n.id AND e.status <> 'REVOKED') AS current_max,
 		       (SELECT COUNT(*) FROM type_entries e WHERE e.namespace_id = n.id AND e.status <> 'REVOKED') AS used_count
 		FROM type_namespaces n
-		ORDER BY n.code`)
+		WHERE n.series_id = ?
+		ORDER BY n.code`, seriesID(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("list namespaces: %w", err)
 	}
@@ -63,7 +65,7 @@ func (s *MySQL) GetNamespace(ctx context.Context, code string) (model.Namespace,
 		       (SELECT MAX(e.value) FROM type_entries e WHERE e.namespace_id = n.id AND e.status <> 'REVOKED') AS current_max,
 		       (SELECT COUNT(*) FROM type_entries e WHERE e.namespace_id = n.id AND e.status <> 'REVOKED') AS used_count
 		FROM type_namespaces n
-		WHERE n.code = ?`, code)
+		WHERE n.series_id = ? AND n.code = ?`, seriesID(ctx), code)
 	ns, err := scanNamespaceSummary(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Namespace{}, ErrNotFound
@@ -76,7 +78,7 @@ func (s *MySQL) GetNamespace(ctx context.Context, code string) (model.Namespace,
 
 func (s *MySQL) ListNamespaceAliases(ctx context.Context, namespaceID int64) ([]model.NamespaceAlias, error) {
 	var raw []byte
-	if err := s.db.QueryRowContext(ctx, `SELECT aliases FROM type_namespaces WHERE id = ?`, namespaceID).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+	if err := s.db.QueryRowContext(ctx, `SELECT aliases FROM type_namespaces WHERE series_id = ? AND id = ?`, seriesID(ctx), namespaceID).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, fmt.Errorf("list namespace aliases: %w", err)
@@ -90,7 +92,7 @@ func (s *MySQL) ListNamespaceAliases(ctx context.Context, namespaceID int64) ([]
 }
 
 func (s *MySQL) NamespaceLabelExists(ctx context.Context, label string) (bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, code, display_name, aliases FROM type_namespaces`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, code, display_name, aliases FROM type_namespaces WHERE series_id = ?`, seriesID(ctx))
 	if err != nil {
 		return false, fmt.Errorf("check namespace label: %w", err)
 	}
@@ -119,7 +121,7 @@ func (s *MySQL) NamespaceLabelExists(ctx context.Context, label string) (bool, e
 }
 
 func (s *MySQL) NamespaceLabelExistsExcept(ctx context.Context, label string, excludeID int64) (bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, code, display_name, aliases FROM type_namespaces`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, code, display_name, aliases FROM type_namespaces WHERE series_id = ?`, seriesID(ctx))
 	if err != nil {
 		return false, fmt.Errorf("check namespace label: %w", err)
 	}
@@ -158,8 +160,9 @@ func (s *MySQL) CreateNamespaceAlias(ctx context.Context, namespaceID int64, ali
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, code, display_name, aliases
 		FROM type_namespaces
+		WHERE series_id = ?
 		ORDER BY id
-		FOR UPDATE`)
+		FOR UPDATE`, seriesID(ctx))
 	if err != nil {
 		return model.NamespaceAlias{}, fmt.Errorf("lock namespaces for alias: %w", err)
 	}
@@ -239,7 +242,7 @@ func (s *MySQL) DeleteNamespaceAlias(ctx context.Context, namespaceID, aliasID i
 	defer tx.Rollback()
 
 	var raw []byte
-	if err := tx.QueryRowContext(ctx, `SELECT aliases FROM type_namespaces WHERE id = ? FOR UPDATE`, namespaceID).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+	if err := tx.QueryRowContext(ctx, `SELECT aliases FROM type_namespaces WHERE series_id = ? AND id = ? FOR UPDATE`, seriesID(ctx), namespaceID).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return fmt.Errorf("lock namespace aliases: %w", err)
@@ -278,7 +281,7 @@ func (s *MySQL) ResolveNamespace(ctx context.Context, query string) (model.Names
 		return model.Namespace{}, "", "", err
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT id, code, display_name, aliases FROM type_namespaces ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, code, display_name, aliases FROM type_namespaces WHERE series_id = ? ORDER BY id`, seriesID(ctx))
 	if err != nil {
 		return model.Namespace{}, "", "", fmt.Errorf("resolve namespace: %w", err)
 	}
@@ -371,7 +374,7 @@ func decodeAliases(raw []byte, namespaceID int64) ([]model.NamespaceAlias, error
 
 func (s *MySQL) ListReservedRanges(ctx context.Context, namespaceID int64) ([]model.ReservedRange, error) {
 	var raw []byte
-	if err := s.db.QueryRowContext(ctx, `SELECT reserved_ranges FROM type_namespaces WHERE id = ?`, namespaceID).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+	if err := s.db.QueryRowContext(ctx, `SELECT reserved_ranges FROM type_namespaces WHERE series_id = ? AND id = ?`, seriesID(ctx), namespaceID).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, fmt.Errorf("list reserved ranges: %w", err)
@@ -401,8 +404,8 @@ func decodeReservedRanges(raw []byte, namespaceID int64) ([]model.ReservedRange,
 
 func ensureProject(ctx context.Context, tx *sql.Tx, name string) (string, error) {
 	if _, err := tx.ExecContext(ctx, `
-		INSERT IGNORE INTO projects(name)
-		VALUES (?)`, name); err != nil {
+		INSERT IGNORE INTO projects(series_id, name)
+		VALUES (?, ?)`, seriesID(ctx), name); err != nil {
 		return "", fmt.Errorf("ensure project: %w", err)
 	}
 
@@ -410,8 +413,8 @@ func ensureProject(ctx context.Context, tx *sql.Tx, name string) (string, error)
 	if err := tx.QueryRowContext(ctx, `
 		SELECT name
 		FROM projects
-		WHERE name = ?
-		LIMIT 1`, name).Scan(&canonicalName); err != nil {
+		WHERE series_id = ? AND name = ?
+		LIMIT 1`, seriesID(ctx), name).Scan(&canonicalName); err != nil {
 		return "", fmt.Errorf("read project: %w", err)
 	}
 	return canonicalName, nil
@@ -420,7 +423,7 @@ func ensureProject(ctx context.Context, tx *sql.Tx, name string) (string, error)
 func lockNamespace(ctx context.Context, tx *sql.Tx, code string) (model.Namespace, error) {
 	row := tx.QueryRowContext(ctx, `
 		SELECT id, code, display_name, description, next_value, min_value, max_value, status, reserved_ranges
-		FROM type_namespaces WHERE code = ? FOR UPDATE`, code)
+		FROM type_namespaces WHERE series_id = ? AND code = ? FOR UPDATE`, seriesID(ctx), code)
 	var ns model.Namespace
 	var minValue, maxValue sql.NullInt64
 	var rawRanges []byte
@@ -460,9 +463,9 @@ func (s *MySQL) CreateNamespace(ctx context.Context, req model.CreateNamespaceRe
 	defer tx.Rollback()
 
 	result, err := tx.ExecContext(ctx, `
-		INSERT INTO type_namespaces(code, display_name, description, next_value, min_value, max_value, status)
-		VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')`,
-		req.Code, req.DisplayName, req.Description, startValue, req.MinValue, req.MaxValue)
+		INSERT INTO type_namespaces(series_id, code, display_name, description, next_value, min_value, max_value, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')`,
+		seriesID(ctx), req.Code, req.DisplayName, req.Description, startValue, req.MinValue, req.MaxValue)
 	if isDuplicateKey(err) {
 		return model.Namespace{}, fmt.Errorf("%w: namespace code already exists", ErrConflict)
 	}
@@ -491,8 +494,8 @@ func (s *MySQL) UpdateNamespace(ctx context.Context, code string, req model.Upda
 	if err := tx.QueryRowContext(ctx, `
 		SELECT id, next_value, reserved_ranges
 		FROM type_namespaces
-		WHERE code = ?
-		FOR UPDATE`, code).Scan(&namespaceID, &nextValue, &rawRanges); errors.Is(err, sql.ErrNoRows) {
+		WHERE series_id = ? AND code = ?
+		FOR UPDATE`, seriesID(ctx), code).Scan(&namespaceID, &nextValue, &rawRanges); errors.Is(err, sql.ErrNoRows) {
 		return model.Namespace{}, ErrNotFound
 	} else if err != nil {
 		return model.Namespace{}, fmt.Errorf("lock namespace for update: %w", err)

@@ -38,7 +38,7 @@ func (a *API) effectivePublicURL(r *http.Request) (string, error) {
 	return strings.TrimRight(rawURL, "/"), nil
 }
 
-func buildSkillPackage(packagePath, baseURL string) ([]byte, time.Time, error) {
+func buildSkillPackage(packagePath, baseURL string, series ...string) ([]byte, time.Time, error) {
 	info, err := os.Stat(packagePath)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -81,6 +81,9 @@ func buildSkillPackage(packagePath, baseURL string) ([]byte, time.Time, error) {
 			return nil, time.Time{}, fmt.Errorf("decode %s: %w", skillConfigPath, err)
 		}
 		config["baseUrl"] = strings.TrimRight(baseURL, "/")
+		if len(series) > 0 {
+			config["series"] = series[0]
+		}
 
 		updated, err := json.MarshalIndent(config, "", "  ")
 		if err != nil {

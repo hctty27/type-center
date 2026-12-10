@@ -350,3 +350,45 @@ func (r *Registry) Validate(ctx context.Context, req model.ValidateRequest) (mod
 		Message:      message,
 	}, nil
 }
+
+var seriesCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+
+func (r *Registry) ListSeries(ctx context.Context) ([]model.Series, error) {
+	return r.store.ListSeries(ctx)
+}
+
+func (r *Registry) GetSeries(ctx context.Context, code string) (model.Series, error) {
+	return r.store.GetSeries(ctx, code)
+}
+
+func normalizeSeries(req model.Series) (model.Series, error) {
+	req.Code = strings.TrimSpace(req.Code)
+	req.Name = strings.TrimSpace(req.Name)
+	req.Description = strings.TrimSpace(req.Description)
+	if !seriesCodePattern.MatchString(req.Code) || req.Name == "" || utf8.RuneCountInString(req.Name) > 128 || utf8.RuneCountInString(req.Description) > 1000 {
+		return model.Series{}, fmt.Errorf("invalid series code, name or description")
+	}
+	return req, nil
+}
+
+func (r *Registry) CreateSeries(ctx context.Context, req model.Series) (model.Series, error) {
+	req, err := normalizeSeries(req)
+	if err != nil {
+		return model.Series{}, err
+	}
+	return r.store.CreateSeries(ctx, req)
+}
+
+func (r *Registry) UpdateSeries(ctx context.Context, req model.Series) (model.Series, error) {
+	req, err := normalizeSeries(req)
+	if err != nil {
+		return model.Series{}, err
+	}
+	if req.Status != model.StatusActive && req.Status != model.StatusDeprecated {
+		return model.Series{}, fmt.Errorf("invalid series status")
+	}
+	if req.Code == "x" && req.Status != model.StatusActive {
+		return model.Series{}, fmt.Errorf("invalid series status: default X series cannot be disabled")
+	}
+	return r.store.UpdateSeries(ctx, req)
+}

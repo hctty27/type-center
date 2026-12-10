@@ -183,7 +183,7 @@ func semanticVersionNumbers(value string) ([3]int, bool) {
 func (a *API) withSkillVersionNotice(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		currentVersion, isSkill := requestSkillVersion(r)
-		if !isSkill || strings.HasPrefix(r.URL.Path, "/api/v1/skill-") || r.URL.Path == "/api/v1/version" {
+		if !isSkill || strings.HasPrefix(r.URL.Path, "/api/v1/skill-") || strings.HasSuffix(r.URL.Path, "/skill-package") || r.URL.Path == "/api/v1/version" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -270,10 +270,7 @@ func isSkillWriteRequest(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
-	switch r.URL.Path {
-	case "/api/v1/types/allocate", "/api/v1/types/allocate-batch":
-		return true
-	default:
-		return strings.HasSuffix(r.URL.Path, "/revoke")
-	}
+	return strings.HasSuffix(r.URL.Path, "/types/allocate") ||
+		strings.HasSuffix(r.URL.Path, "/types/allocate-batch") ||
+		strings.HasSuffix(r.URL.Path, "/revoke")
 }

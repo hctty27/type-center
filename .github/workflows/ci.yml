@@ -11,10 +11,23 @@ concurrency:
 
 jobs:
   test:
-    runs-on: [self-hosted, Linux, X64, cursor]
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_test_only
+          MYSQL_DATABASE: registry_test
+          MYSQL_USER: registry
+          MYSQL_PASSWORD: ci_test_only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
     steps:
-      - name: Use writable runner HOME
-        run: echo "HOME=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -26,8 +39,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t files < <(find ./cmd ./internal ./web -name '*.go' -print0 | xargs -0 gofmt -l)
-          if (( ${#files[@]} > 0 )); then
+          unformatted=$(find ./cmd ./internal ./web -name '*.go' -print0 | xargs -0 gofmt -l)
+          if [[ -n "$unformatted" ]]; then
+            mapfile -t files <<< "$unformatted"
             printf 'Unformatted Go files:\n'
             printf '  %s\n' "${files[@]}"
             for file in "${files[@]}"; do
@@ -48,19 +62,29 @@ jobs:
           python3 -m zipfile -l dist/type-registry-skill.zip | grep 'type-registry/SKILL.md'
           (cd dist && sha256sum type-registry-skill.zip > type-registry-skill.zip.sha256)
       - run: go test ./...
+      - name: Prepare legacy MySQL fixture
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$MYSQL_CONTAINER" mysql -uroot -pci_test_only -e "CREATE DATABASE registry_legacy_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL PRIVILEGES ON registry_legacy_test.* TO 'registry'@'%';"
+          docker exec -i "$MYSQL_CONTAINER" mysql -uregistry -pci_test_only registry_legacy_test < internal/httpapi/testdata/schema_v1_1.sql
+      - name: MySQL series isolation and migration tests
+        env:
+          TYPE_REGISTRY_TEST_DSN: registry:ci_test_only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/registry_test?parseTime=true
+          TYPE_REGISTRY_LEGACY_TEST_DSN: registry:ci_test_only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/registry_legacy_test?parseTime=true
+        run: go test -count=1 -v ./internal/httpapi -run 'TestSeries(Isolation|LegacyMigration)MySQL'
       - run: go build -o /tmp/x-type-center ./cmd/x-type-center
       - run: go build -o /tmp/type-registry ./cmd/type-registry
       - run: /tmp/x-type-center version
 
   package:
-    runs-on: [self-hosted, Linux, X64, cursor]
+    runs-on: ubuntu-latest
     needs: test
     strategy:
       matrix:
         arch: [amd64, arm64]
     steps:
-      - name: Use writable runner HOME
-        run: echo "HOME=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -101,13 +125,11 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, cursor]
+    runs-on: ubuntu-latest
     needs: package
     permissions:
       contents: write
     steps:
-      - name: Use writable runner HOME
-        run: echo "HOME=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:

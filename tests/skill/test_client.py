@@ -24,7 +24,7 @@ class SkillTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "UNKNOWN"):
                     client.allocate_safely(payload, "fixed-id")
             self.assertTrue(client.PENDING_PATH.exists())
-            with patch.object(client, "request_json", return_value={"allocationId": "alloc_1", "values": [7], "items": [{"status": "ACTIVE"}]}) as request, contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(client, "request_json", return_value={"allocationId": "alloc_1", "values": [7], "items": [{"status": "ACTIVE", "value": 7, "allocationId": "alloc_1"}]}) as request, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(client.command_recover(None), 0)
                 self.assertEqual(request.call_args.args[2]["requestId"], "fixed-id")
             self.assertFalse(client.PENDING_PATH.exists())
@@ -55,6 +55,27 @@ class SkillTests(unittest.TestCase):
         entries, skipped = scan_constants("static final int A = 12; // static final int C = 1;\nstatic final long B = A + 1;")
         self.assertEqual(entries, [("A", 12)])
         self.assertEqual(skipped[0]["symbol"], "B")
+
+    def test_unverified_error_keeps_pending(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(client, "PENDING_PATH", pathlib.Path(tmp) / "pending"), patch.object(client, "load_config", return_value=("http://registry", 10, "x")):
+            with patch.object(client, "request_json", side_effect=client.RegistryHTTPError(409, "series inactive")):
+                with self.assertRaisesRegex(RuntimeError, "UNKNOWN"):
+                    client.allocate_safely({"namespace": "R", "count": 1}, "fixed")
+            self.assertTrue(client.PENDING_PATH.exists())
+
+    def test_ensure_reuses_only_verified_entry(self):
+        args = argparse.Namespace(namespace="R", symbol="A", description="desc", project="P", requester="", requirement="", request_id="")
+        item = {"id": 1, "symbol": "A", "description": "desc", "status": "ACTIVE", "project": "P", "value": 7}
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(client, "PENDING_PATH", pathlib.Path(tmp) / "pending"), patch.object(client, "resolve_active", return_value="R"), patch.object(client, "search_all", return_value=[item]), patch.object(client, "validate_value", return_value={"valid": True, "entry": item}), patch.object(client, "load_config", return_value=("http://registry", 10, "x")), patch.object(client, "allocate_safely") as allocate, contextlib.redirect_stdout(output):
+            self.assertEqual(client.command_ensure(args), 0)
+            allocate.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue())["action"], "REUSED")
+
+    def test_batch_validation_nonzero(self):
+        args = argparse.Namespace(namespace="R", values="1,2", project="")
+        with patch.object(client, "resolve_active", return_value="R"), patch.object(client, "validate_value", side_effect=[{"valid": True}, {"valid": False}]), patch.object(client, "load_config", return_value=("http://registry", 10, "x")), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(client.command_validate_batch(args), 2)
 
     def test_project_context(self):
         args = argparse.Namespace(project=None, requester="explicit")

@@ -51,7 +51,7 @@ jobs:
           fi
       - run: go vet ./...
       - run: node --check web/app.js
-      - run: python3 -m py_compile skills/type-registry/scripts/type_registry.py skills/type-registry/scripts/java_audit.py
+      - run: PYTHONPYCACHEPREFIX="$RUNNER_TEMP/skill-pycache" python3 -m py_compile skills/type-registry/scripts/type_registry.py skills/type-registry/scripts/java_audit.py
       - name: Python Skill unit tests
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/skill -v
       - name: Verify skill package

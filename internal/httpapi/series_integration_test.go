@@ -150,7 +150,7 @@ func TestSeriesIsolationMySQL(t *testing.T) {
 	for _, prefix := range []string{x, y} {
 		call("POST", prefix+"/namespaces", map[string]any{"code": idempotent, "displayName": idempotent}, 201, nil)
 	}
-	payload := map[string]any{"namespace": idempotent, "count": 2, "requestId": "same_request"}
+	payload := map[string]any{"namespace": idempotent, "count": 2, "requestId": "same_request_" + suffix}
 	var original, replay, separate model.AllocateBatchResult
 	call("POST", x+"/types/allocate-batch", payload, 201, &original)
 	call("POST", x+"/types/allocate-batch", payload, 201, &replay)
@@ -161,7 +161,7 @@ func TestSeriesIsolationMySQL(t *testing.T) {
 	if original.AllocationID == separate.AllocationID || separate.Values[0] != 1 {
 		t.Fatal("request key leaked across series")
 	}
-	call("POST", x+"/types/allocate-batch", map[string]any{"namespace": idempotent, "count": 3, "requestId": "same_request"}, 409, nil)
+	call("POST", x+"/types/allocate-batch", map[string]any{"namespace": idempotent, "count": 3, "requestId": "same_request_" + suffix}, 409, nil)
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}

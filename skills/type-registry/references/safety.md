@@ -8,3 +8,5 @@
 - ensure performs conservative text lookup, not semantic AI matching; non-identical candidates require review. Database unique symbol constraints prevent concurrent duplicate active symbols. Never revoke a reused record as if it were newly allocated.
 - update validates package version, series, required files and archive paths and size, preserves local config, stages a full replacement and restores the previous directory if activation fails. Do not run update concurrently with other Skill commands. If interrupted between directory renames, restore the adjacent .backup-* directory manually.
 - No automatic POST retry with a new key. Do not interpret nonzero exit code as permission to use a number.
+
+Write and update commands hold an OS-backed exclusive lock per installed directory. A response lacking the expected series header is not proof of rejection: the pending journal stays until recovery succeeds or the administrator resolves the original record. A successful replay returns the original allocation ID, not a new allocation.

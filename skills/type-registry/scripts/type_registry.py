@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -20,13 +21,48 @@ CONFIG_PATH = SKILL_DIR / "config.json"
 MANIFEST_PATH = SKILL_DIR / "manifest.json"
 WRITE_COMMANDS = {"allocate", "revoke", "ensure", "recover"}
 PENDING_PATH = SKILL_DIR / ".allocation-pending.json"
+LOCK_PATH = SKILL_DIR.with_name("." + SKILL_DIR.name + ".lock")
 MAX_RESPONSE = 32 * 1024 * 1024
 
 
 class RegistryHTTPError(RuntimeError):
-    def __init__(self, status, detail):
+    def __init__(self, status, detail, series_verified=False):
         super().__init__(f"HTTP {status}: {detail}")
         self.status = status
+        self.series_verified = series_verified
+
+
+@contextlib.contextmanager
+def mutation_lock():
+    # OS-backed lock is automatically released if the process terminates.
+    # Keep the lock outside the install directory so update cannot move it.
+    with LOCK_PATH.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0, os.SEEK_END)
+            if lock.tell() == 0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as error:
+                raise RuntimeError("another Skill write or update is in progress") from error
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise RuntimeError("another Skill write or update is in progress") from error
+            try:
+                yield
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def config_values():
@@ -115,7 +151,7 @@ def request_bytes(method, path, payload=None, accept="application/json"):
             return raw
     except HTTPError as error:
         raw = error.read().decode("utf-8", errors="replace")
-        raise RegistryHTTPError(error.code, raw) from error
+        raise RegistryHTTPError(error.code, raw, scoped and error.headers.get("X-Type-Registry-Series") == series) from error
     except URLError as error:
         raise RuntimeError(f"cannot connect to registry: {error.reason}") from error
 
@@ -221,14 +257,15 @@ def write_pending(payload):
 def submit_pending(payload):
     try:
         result = request_json("POST", "/api/v1/types/allocate-batch", payload)
-        if not result.get("allocationId") or len(result.get("values", [])) != payload["count"]:
-            raise RuntimeError("incomplete allocation response")
-        if any(item.get("status") != "ACTIVE" for item in result.get("items", [])):
-            raise RuntimeError("allocation is not active")
+        items, values = result.get("items", []), result.get("values", [])
+        if (not result.get("allocationId") or len(values) != payload["count"] or len(items) != len(values)
+                or len(set(values)) != len(values) or [item.get("value") for item in items] != values
+                or any(item.get("status") != "ACTIVE" or item.get("allocationId") != result["allocationId"] for item in items)):
+            raise RuntimeError("incomplete or inactive allocation response")
     except RegistryHTTPError as error:
         # Definitive client rejection: no allocation committed for this request.
         # A conflict during recovery may indicate a revoked prior allocation.
-        if error.status in {400, 404, 409, 426}:
+        if error.series_verified and error.status in {400, 404, 409}:
             PENDING_PATH.unlink(missing_ok=True)
             print_json({"success": False, "action": "CONFLICT" if error.status == 409 else "BLOCKED",
                         "requestId": payload["requestId"], "message": str(error)})
@@ -241,6 +278,8 @@ def submit_pending(payload):
     result["series"] = load_config()[2]
     result["action"] = "ALLOCATED"
     result["success"] = True
+    if payload["count"] == 1:
+        result["value"] = values[0]
     print_json(result)
     sys.stdout.flush()
     PENDING_PATH.unlink(missing_ok=True)
@@ -410,7 +449,7 @@ def safe_skill_members(archive):
         if info.is_dir() or not info.filename.startswith(prefix):
             continue
         relative = Path(info.filename[len(prefix):])
-        if not relative.parts or relative.is_absolute() or ".." in relative.parts or "\\" in info.filename or relative in seen:
+        if not relative.parts or relative.is_absolute() or relative.drive or ".." in relative.parts or "\\" in info.filename or relative in seen:
             raise RuntimeError(f"unsafe skill package entry: {info.filename}")
         seen.add(relative)
         size += info.file_size
@@ -487,7 +526,10 @@ def command_update(_):
                 except BaseException:
                     backup.rename(SKILL_DIR)
                     raise
-                shutil.rmtree(backup)
+                try:
+                    shutil.rmtree(backup)
+                except OSError as error:
+                    print(f"WARNING: updated successfully; backup remains at {backup}: {error}", file=sys.stderr)
 
     print_json({
         "updated": True,
@@ -584,11 +626,15 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
     try:
+        if args.command in WRITE_COMMANDS or args.command == "update":
+            with mutation_lock():
+                context_defaults(args)
+                if args.command in WRITE_COMMANDS:
+                    info = check_skill_version(args.command)
+                    if args.command in {"allocate", "ensure", "recover"}:
+                        require_idempotency(info)
+                return args.handler(args) or 0
         context_defaults(args)
-        if args.command in WRITE_COMMANDS:
-            info = check_skill_version(args.command)
-            if args.command in {"allocate", "ensure", "recover"}:
-                require_idempotency(info)
         return args.handler(args) or 0
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError, zipfile.BadZipFile) as error:
         print(f"error: {error}", file=sys.stderr)

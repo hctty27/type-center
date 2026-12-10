@@ -76,3 +76,13 @@ CREATE TABLE IF NOT EXISTS projects (
     UNIQUE KEY uk_series_project_name (series_id, name),
     CONSTRAINT fk_projects_series FOREIGN KEY (series_id) REFERENCES series(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS allocation_requests (
+    series_id BIGINT NOT NULL,
+    request_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    fingerprint CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    allocation_id VARCHAR(64) NOT NULL,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (series_id, request_id),
+    CONSTRAINT fk_allocation_requests_series FOREIGN KEY (series_id) REFERENCES series(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

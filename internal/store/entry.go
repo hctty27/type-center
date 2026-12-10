@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -162,6 +164,34 @@ func (s *MySQL) AllocateBatch(ctx context.Context, req model.AllocateRequest, co
 	}
 	defer tx.Rollback()
 
+	var fingerprint string
+	if req.RequestID != "" {
+		fingerprint, err = allocationFingerprint(req, count)
+		if err != nil {
+			return "", nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO allocation_requests(series_id, request_id, fingerprint, allocation_id) VALUES (?, ?, ?, '') ON DUPLICATE KEY UPDATE request_id = request_id`, seriesID(ctx), req.RequestID, fingerprint); err != nil {
+			return "", nil, fmt.Errorf("lock allocation request: %w", err)
+		}
+		var existingHash, existingID string
+		if err := tx.QueryRowContext(ctx, `SELECT fingerprint, allocation_id FROM allocation_requests WHERE series_id = ? AND request_id = ? FOR UPDATE`, seriesID(ctx), req.RequestID).Scan(&existingHash, &existingID); err != nil {
+			return "", nil, err
+		}
+		if existingHash != fingerprint {
+			return "", nil, fmt.Errorf("%w: requestId was used with a different payload", ErrConflict)
+		}
+		if existingID != "" {
+			items, err := replayAllocation(ctx, tx, req.Namespace, existingID, count)
+			if err != nil {
+				return "", nil, err
+			}
+			if err := tx.Commit(); err != nil {
+				return "", nil, err
+			}
+			return existingID, items, nil
+		}
+	}
+
 	ns, err := lockNamespace(ctx, tx, req.Namespace)
 	if err != nil {
 		return "", nil, err
@@ -229,10 +259,66 @@ func (s *MySQL) AllocateBatch(ctx context.Context, req model.AllocateRequest, co
 		})
 	}
 
+	if req.RequestID != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE allocation_requests SET allocation_id = ? WHERE series_id = ? AND request_id = ?`, allocationID, seriesID(ctx), req.RequestID); err != nil {
+			return "", nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return "", nil, fmt.Errorf("commit allocation: %w", err)
 	}
 	return allocationID, items, nil
+}
+
+// The key is scoped to a series. Client IP is deliberately excluded so a retry
+// from another network still resolves to the original allocation.
+func allocationFingerprint(req model.AllocateRequest, count int) (string, error) {
+	req.RequestID = ""
+	req.ClientIP = ""
+	payload, err := json.Marshal(struct {
+		Request model.AllocateRequest
+		Count   int
+	}{req, count})
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.Sum256(payload)
+	return hex.EncodeToString(hash[:]), nil
+}
+
+func replayAllocation(ctx context.Context, tx *sql.Tx, namespace, allocationID string, count int) ([]model.TypeEntry, error) {
+	ns, err := lockNamespace(ctx, tx, namespace)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT e.id, e.namespace_id, n.code, e.value, COALESCE(e.symbol, ''), e.project, e.description,
+		       e.requirement_ref, e.requester, e.request_ip, e.status, e.allocation_id,
+		       e.revoked_at, e.revoked_by, e.revoke_ip, e.revoke_reason, e.created_at
+		FROM type_entries e JOIN type_namespaces n ON n.id = e.namespace_id
+		WHERE e.namespace_id = ? AND e.allocation_id = ? ORDER BY e.id`, ns.ID, allocationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]model.TypeEntry, 0, count)
+	for rows.Next() {
+		item, err := scanEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		if item.Status != model.StatusActive {
+			return nil, fmt.Errorf("%w: original allocation is no longer active", ErrConflict)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != count {
+		return nil, fmt.Errorf("%w: original allocation is incomplete", ErrConflict)
+	}
+	return items, nil
 }
 
 func newAllocationID() (string, error) {

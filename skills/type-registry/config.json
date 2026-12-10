@@ -1,5 +1,7 @@
 {
   "baseUrl": "http://127.0.0.1:8080",
   "series": "x",
-  "timeoutSeconds": 10
+  "timeoutSeconds": 10,
+  "project": "",
+  "requester": ""
 }

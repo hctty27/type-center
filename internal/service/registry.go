@@ -222,6 +222,7 @@ func (r *Registry) AllocateBatch(ctx context.Context, req model.AllocateBatchReq
 	}
 
 	normalized, err := normalizeAllocateRequest(model.AllocateRequest{
+		RequestID:   req.RequestID,
 		Namespace:   req.Namespace,
 		Project:     req.Project,
 		Symbol:      req.Symbol,
@@ -298,7 +299,13 @@ func normalizeRevokeRequest(req model.RevokeRequest) (model.RevokeRequest, error
 	return req, nil
 }
 
+var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
 func normalizeAllocateRequest(req model.AllocateRequest) (model.AllocateRequest, error) {
+	req.RequestID = strings.TrimSpace(req.RequestID)
+	if req.RequestID != "" && !requestIDPattern.MatchString(req.RequestID) {
+		return model.AllocateRequest{}, fmt.Errorf("invalid requestId: use 1-128 ASCII letters, digits, underscores or hyphens")
+	}
 	req.Namespace = strings.TrimSpace(req.Namespace)
 	req.Project = strings.TrimSpace(req.Project)
 	req.Symbol = strings.TrimSpace(req.Symbol)

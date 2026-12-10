@@ -73,6 +73,7 @@ func (a *API) skillVersion(w http.ResponseWriter, _ *http.Request) {
 func (a *API) currentSkillVersionInfo() map[string]any {
 	info := map[string]any{
 		"latestVersion":       product.Version,
+		"allocationRequestId": true,
 		"minSupportedVersion": product.MinSupportedSkillVersion,
 		"packageReady":        false,
 		"downloadUrl":         "/api/v1/skill-package",

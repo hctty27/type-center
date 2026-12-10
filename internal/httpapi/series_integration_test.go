@@ -145,6 +145,32 @@ func TestSeriesIsolationMySQL(t *testing.T) {
 	if len(projects.Items) != 1 || projects.Items[0].Name != project {
 		t.Fatalf("X seed projects leaked: %+v", projects)
 	}
+	// Same requestId and payload are idempotent, including across restarts.
+	idempotent := namespace + "_Idempotent"
+	for _, prefix := range []string{x, y} {
+		call("POST", prefix+"/namespaces", map[string]any{"code": idempotent, "displayName": idempotent}, 201, nil)
+	}
+	payload := map[string]any{"namespace": idempotent, "count": 2, "requestId": "same_request_" + suffix}
+	var original, replay, separate model.AllocateBatchResult
+	call("POST", x+"/types/allocate-batch", payload, 201, &original)
+	call("POST", x+"/types/allocate-batch", payload, 201, &replay)
+	if original.AllocationID != replay.AllocationID || original.Items[0].ID != replay.Items[0].ID {
+		t.Fatalf("request replay allocated twice: %+v %+v", original, replay)
+	}
+	call("POST", y+"/types/allocate-batch", payload, 201, &separate)
+	if original.AllocationID == separate.AllocationID || separate.Values[0] != 1 {
+		t.Fatal("request key leaked across series")
+	}
+	call("POST", x+"/types/allocate-batch", map[string]any{"namespace": idempotent, "count": 3, "requestId": "same_request_" + suffix}, 409, nil)
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", x+"/types/allocate-batch", payload, 201, &replay)
+	if original.AllocationID != replay.AllocationID {
+		t.Fatal("request key lost after migration")
+	}
+	call("POST", x+"/allocations/"+original.AllocationID+"/revoke", map[string]any{}, 200, nil)
+	call("POST", x+"/types/allocate-batch", payload, 409, nil)
 	// Concurrent allocations within and across series must each produce unique values.
 	for _, prefix := range []string{x, y} {
 		call("POST", prefix+"/namespaces", map[string]any{"code": namespace + "_Concurrent", "displayName": namespace + "_Concurrent"}, 201, nil)

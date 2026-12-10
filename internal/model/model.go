@@ -104,6 +104,7 @@ type ReservedRange struct {
 }
 
 type AllocateRequest struct {
+	RequestID   string `json:"requestId,omitempty"`
 	Namespace   string `json:"namespace"`
 	Project     string `json:"project"`
 	Symbol      string `json:"symbol"`
@@ -114,6 +115,7 @@ type AllocateRequest struct {
 }
 
 type AllocateBatchRequest struct {
+	RequestID   string `json:"requestId,omitempty"`
 	Namespace   string `json:"namespace"`
 	Project     string `json:"project"`
 	Symbol      string `json:"symbol"`

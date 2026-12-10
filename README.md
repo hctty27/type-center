@@ -1,476 +1,162 @@
-# type-center
+# Type Center · 全局类型中心
 
-跨项目全局类型注册中心。用于统一管理 `ActivityType`、`RankType`、`SceneType`、`ItemAddType`、`ItemRemoveType`、各类 ServerCode 等全局数值类型，避免多人/多项目/AI 开发时根据代码最大值直接 `+1` 导致冲突。
+[![CI](https://github.com/hctty27/type-center/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hctty27/type-center/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hctty27/type-center?label=build)](https://github.com/hctty27/type-center/releases/latest)
 
-## 架构
+**面向多系列、多项目和 AI 辅助开发的全局数值类型注册与治理中心。**
 
-```text
-AI Agent -> Skill bundled client -> HTTP API -> Go Service -> MySQL
-Web UI -----------------------------> HTTP API -> Go Service -> MySQL
+统一管理 `ActivityType`、`RankType`、`SceneType`、`ItemAddType`、`ItemRemoveType`、各类 ServerCode 等，避免多人或 AI 根据代码中的最大值直接 +1 而产生冲突。
+
+> Registry 是类型值分配的唯一事实源。禁止根据代码最大值、历史空洞或撤回号码自行分配。
+
+[快速启动](#快速启动) · [生产部署](docs/deployment.md) · [AI-接入](#ai-接入) · [HTTP API](docs/api.md) · [架构与数据模型](docs/architecture.md) · [v1.4.0 升级](docs/upgrade-v1.4.md)
+
+## 核心能力
+
+| 模块 | 能力 |
+| --- | --- |
+| 系列 | 独立 Namespace、项目候选、预留区间、类型值与分配游标；预置 X 系列和封神系列 |
+| Namespace | 标准编码、名称、别名、范围限制、当前最大值及下一可用值 |
+| 类型登记 | 查询、单个/批量申请、校验、撤回及历史保留 |
+| 分配安全 | MySQL 事务、行锁、有效值/常量名唯一约束；支持 requestId 幂等申请 |
+| Web | 系列切换、Namespace 管理、申请类型、下载对应系列 Skill |
+| AI Skill | ensure 智能复用/申请、recover 异常恢复、批量校验、Java 常量审计、自更新 |
+| 工程交付 | Go 单二进制、内嵌 Web 和迁移 SQL、AMD64/ARM64 Release、自动化测试 |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    Web["Web 管理后台"] --> API["Type Center · HTTP API"]
+    AI["AI Agent / type-registry Skill"] --> API
+    CLI["type-registry CLI"] --> API
+    API --> Service["Go Registry Service"]
+    Service --> DB[("MySQL 8")]
+    DB --- X["X 系列"]
+    DB --- FS["封神系列"]
+    DB --- Other["其他系列"]
 ```
 
-Registry 是唯一事实源，代码常量不是分配依据。
+一套服务、一套数据库支持多个系列。系列是数值空间的隔离边界，Project 是系列内部的业务归属；跨项目共享同一协议数值空间时应使用同一系列。
 
-## 能力
-
-- Namespace 列表、当前最大值、下一个可分配值
-- 系列内 Namespace 别名与标准名称解析
-- 全局/按 Namespace 搜索
-- 原子申请新类型
-- 项目预留区间
-- 类型校验
-- Web Namespace 总览和申请页面
-- Web 一键下载 AI Skill 包
-- Web 左上角展示统一产品版本（Web / 服务端 / Skill 共用）
-- Skill 版本检查、自更新和最低兼容版本控制
-- AI Skill + CLI 工作流
-- 单 Go 二进制部署（server/migrate/version）
-- Docker Compose 本地开发可选
-
-## 并发分配
-
-分配事务会锁定 `type_namespaces` 对应记录：
-
-```sql
-SELECT ... FROM type_namespaces WHERE series_id = ? AND code = ? FOR UPDATE;
-```
-
-同一个 Namespace 的并发申请被串行化。数据库同时使用：
-
-```text
-UNIQUE(namespace_id, active_value)
-UNIQUE(namespace_id, active_symbol)
-```
-
-做最终一致性兜底。
+系列隔离不等于权限隔离。当前 API 不提供应用层认证，生产环境须通过内网、VPN 或可信网关限制访问。
 
 ## 快速启动
 
-以下是新部署示例。已有 x-type-center 部署请先阅读 [v1.4.0 兼容升级](docs/upgrade-v1.4.md)，不要更改原数据库名或 Compose 项目名。
-
-### Docker Compose
+### Docker Compose（新部署）
 
 ```bash
+git clone https://github.com/hctty27/type-center.git
+cd type-center
 TYPE_CENTER_DB_NAME=type_center docker compose -p type-center up -d --build
+curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-访问：
+浏览器访问 http://127.0.0.1:8080 。
 
-```text
-http://127.0.0.1:8080
-```
+默认 Compose 凭据仅适合本地开发；直接启动未配置 Skill ZIP，因此 Web 技能包下载默认不可用。生产安装及 Skill ZIP 配置见[部署指南](docs/deployment.md)。
 
-健康检查：
+### 已有部署
+
+原 `x-type-center` 服务、数据库、环境变量和 Skill 均可继续使用。不要直接改数据库名、Compose 项目名或删除旧数据卷；先阅读 [v1.4.0 兼容升级](docs/upgrade-v1.4.md)。
+
+## 生产部署
+
+从 [GitHub Releases](https://github.com/hctty27/type-center/releases/latest) 下载同一版本的：
+
+- `type-center-*-linux-amd64.tar.gz` 或 `type-center-*-linux-arm64.tar.gz`
+- `type-registry-skill.zip`
+- 对应的 `.sha256` 校验文件
+
+现有旧名部署可选用同一 Release 的 `x-type-center-*` 兼容包。服务端二进制与 Skill ZIP 分开发布，升级时应同步替换。
+
+标准路径、MySQL 配置、systemd 安装、健康检查及故障排查见[部署指南](docs/deployment.md)。
+
+## AI 接入
+
+1. 在 Web 中切换到目标系列，下载 AI 技能包。
+2. 解压整个 `type-registry` 目录，放入 AI 客户端支持的 Skill 目录。
+3. 检查 `config.json` 的服务器、系列及可选项目；执行 `doctor`。
+4. 按 Skill 的规则申请或复用已登记值，修改代码后校验。
+
+Skill 自带 Python 3.9+ 标准库客户端，无需 MCP、Go CLI 或 Token。从已安装的 `type-registry` 目录执行：
 
 ```bash
-curl http://127.0.0.1:8080/healthz
+python3 scripts/type_registry.py doctor
+python3 scripts/type_registry.py ensure --namespace RankType \
+  --symbol CHAOS_REALM_RANK --description '混沌灵域排行榜'
 ```
 
-### 本地启动
+`ensure` 仅在严格匹配时复用，返回 ALLOCATED 或 REUSED 才能使用结果；遇到 CONFLICT/BLOCKED 停止并确认。出现 UNKNOWN 或请求结果不明时执行 `recover`，禁止更换 requestId 或重复申请。
 
-先启动 MySQL，并创建数据库：
+修改代码后，使用实际返回的值执行 `validate`。批量申请前先 resolve/search/status，申请后用 `validate-batch` 校验；Java audit 只检查支持的简单显式 int/long 常量，不是完整 Java 解析器。
 
-```sql
-CREATE DATABASE type_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-```
-
-环境变量：
+升级顺序：先更新服务端和服务端 Skill ZIP，再在项目内执行：
 
 ```bash
-export TYPE_REGISTRY_DSN='type_center:type_center@tcp(127.0.0.1:3306)/type_center?charset=utf8mb4&parseTime=true&loc=UTC'
-go run ./cmd/type-center server
+python3 scripts/type_registry.py update
+python3 scripts/type_registry.py doctor
 ```
 
-服务启动时自动执行幂等 DDL。旧库会先校验并迁移数据，再收敛为当前表结构；新库直接创建当前表结构。撤回记录保留历史，但其 value/symbol 不再占用唯一键。
+详细规则：[SKILL.md](skills/type-registry/SKILL.md) · [命令参考](skills/type-registry/references/commands.md) · [安全与恢复](skills/type-registry/references/safety.md)
 
-## 单二进制部署
+## CLI 与 API
 
-编译当前平台：
-
-```bash
-make build VERSION=v0.1.0
-```
-
-产物：
-
-```text
-bin/type-center
-```
-
-交叉编译 Linux amd64：
-
-```bash
-make build-linux VERSION=v0.1.0
-```
-
-产物：
-
-```text
-dist/type-center-linux-amd64
-```
-
-服务端只需要这个二进制和可访问的 MySQL：
-
-```bash
-type-center server
-type-center migrate
-type-center version
-```
-
-Web 静态资源和数据库 migration SQL 都已编译进二进制，不要求服务器安装 Go、Node、Docker 或额外配置文件。
-
-### systemd
-
-仓库提供：
-
-```text
-deploy/systemd/type-center.service
-deploy/systemd/type-center.env.example
-```
-
-典型部署：
-
-```bash
-sudo install -m 0755 dist/type-center-linux-amd64 /usr/local/bin/type-center
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin type-center || true
-sudo mkdir -p /etc/type-center /var/lib/type-center
-sudo install -m 0600 deploy/systemd/type-center.env.example /etc/type-center/type-center.env
-# 修改 DSN、公开访问地址等配置后再启动
-sudoedit /etc/type-center/type-center.env
-sudo cp /path/to/type-registry-skill.zip /var/lib/type-center/type-registry-skill.zip
-# 升级服务端二进制时必须同步替换这一份 Skill ZIP，避免下载包版本落后
-sudo cp deploy/systemd/type-center.service /etc/systemd/system/type-center.service
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now type-center
-sudo systemctl status type-center
-```
-
-日志：
-
-```bash
-journalctl -u type-center -f
-```
-
-## CLI
-
-编译：
+Go CLI 适合人工操作；推荐 AI 使用内置 Python Skill 获得完整的幂等恢复流程。
 
 ```bash
 make cli
 export TYPE_REGISTRY_URL=http://127.0.0.1:8080
-```
-
-### Namespace
-
-```bash
+export TYPE_REGISTRY_SERIES=x
 bin/type-registry namespaces
 bin/type-registry status RankType
-```
-
-### Namespace 别名解析
-
-```bash
-bin/type-registry resolve '商城类型'
-```
-
-标准 code、标准名称或已登记别名都会解析到唯一的标准 Namespace。
-
-### 搜索
-
-```bash
 bin/type-registry search --namespace RankType '混沌灵域'
 ```
 
-### 申请
+业务 API 使用 `/api/v1/series/{series}/...`；旧的无系列接口固定访问 X 系列，不随 Web 当前选择变化。完整请求、幂等规则和 CLI 命令见 [API 与 CLI 参考](docs/api.md)。
 
-只有 Namespace 必需，其余元数据可选：
+## 数据与一致性
 
-```bash
-bin/type-registry allocate --namespace RankType
-```
+当前正式 schema 包含 5 张业务表：`series`、`type_namespaces`、`type_entries`、`projects`、`allocation_requests`。
 
-也可以补充项目、常量名、描述等信息：
+同一 Namespace 的申请通过事务和行锁串行化，有效 value/symbol 由唯一索引兜底。带 requestId 的请求在同一事务记录请求指纹与 allocationId；原请求仍有效时，使用相同 ID 和相同参数重放返回原分配，不会产生新分配。
 
-```bash
-bin/type-registry allocate \
-  --namespace RankType \
-  --project XH2 \
-  --symbol CHAOS_REALM_RANK \
-  --description '混沌灵域排行榜' \
-  --requirement XH2-3124
-```
+撤回会保留历史并释放有效值和常量名占用；DEPRECATED 仍占用。数据只能由 Registry 再分配，不能由代码或人工直接认领历史空洞。
 
-### 撤回
+详见[架构与数据模型](docs/architecture.md)。
 
-撤回会保留 `REVOKED` 历史记录，同时释放该 value；后续申请可以由 Registry 重新分配这个值。
-
-撤回单条：
+## 开发与测试
 
 ```bash
-bin/type-registry revoke --id 123 --requester hc
-```
-
-撤回一次申请：
-
-```bash
-bin/type-registry revoke --allocation alloc_xxx --requester hc
-```
-
-### 校验
-
-```bash
-bin/type-registry validate \
-  --namespace RankType \
-  --value 447 \
-  --symbol CHAOS_REALM_RANK \
-  --project XH2
-```
-
-## HTTP API
-
-API 不使用应用层 Token。Web、Skill 和 CLI 都直接调用同一套接口。
-
-主要接口：
-
-```text
-GET  /healthz
-GET  /api/v1/version
-GET  /api/v1/skill-version
-GET  /api/v1/namespaces
-GET  /api/v1/projects
-GET  /api/v1/namespaces/resolve?q=商城类型
-GET  /api/v1/namespaces/{code}
-GET  /api/v1/namespaces/{code}/aliases
-POST /api/v1/namespaces/{code}/aliases
-DELETE /api/v1/namespaces/{code}/aliases/{id}
-GET  /api/v1/types/search?q=keyword&namespace=RankType&project=XH2&page=1&pageSize=10
-GET  /api/v1/skill-package
-POST /api/v1/types/allocate
-POST /api/v1/types/allocate-batch
-POST /api/v1/types/{id}/revoke
-POST /api/v1/allocations/{allocationId}/revoke
-POST /api/v1/types/validate
-```
-
-项目字段可选。Web 端会从 `GET /api/v1/projects` 加载项目候选，同时允许直接输入新项目；当申请事务成功时，新项目会自动登记到 `projects` 表。已有 `type_entries` 和旧版 `reserved_ranges` 中的项目会在升级时自动回填到 `projects` 表。
-
-申请成功后返回 `allocationId`。Web 页面支持从申请结果直接撤回整批，也支持在 Namespace entries 中撤回单条记录。撤回会把状态改为 `REVOKED`，记录撤回人、IP、可选原因和时间，并释放该 value/symbol 的唯一占用；Namespace 游标会回退到可复用位置。重复调用同一撤回接口保持幂等。
-
-申请示例：
-
-```bash
-curl -X POST http://127.0.0.1:8080/api/v1/types/allocate \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "namespace":"RankType",
-    "project":"XH2",
-    "symbol":"CHAOS_REALM_RANK",
-    "description":"混沌灵域排行榜",
-    "requirement":"XH2-3124",
-    "requester":"cheng"
-  }'
-```
-
-## AI Skill
-
-Skill 目录：
-
-```text
-skills/type-registry/
-├── SKILL.md
-├── config.json
-├── manifest.json
-└── scripts/
-    └── type_registry.py
-```
-
-核心规则：
-
-```text
-resolve -> search -> status -> allocate -> 修改代码 -> validate
-```
-
-禁止 AI 根据项目常量类里的当前最大值自行递增；项目术语不是标准 Namespace code 时必须先通过 Registry resolve，不能凭名称自行猜测。
-
-### 零配置接入项目
-
-把整个 `skills/type-registry` 目录复制到目标项目支持的 Skill 目录即可。Skill 自带 Python 标准库 HTTP 客户端：
-
-- 不需要 MCP。
-- 不需要 Token。
-- 不需要安装 `type-registry` CLI。
-- 不需要项目配置环境变量。
-- Registry 地址从 Skill 自带的 `config.json` 读取。
-
-开发环境默认：
-
-```json
-{
-  "baseUrl": "http://127.0.0.1:8080",
-  "timeoutSeconds": 10
-}
-```
-
-Skill 版本记录在 `manifest.json`，使用 `MAJOR.MINOR.PATCH`。客户端写操作前检查服务端最新版本；低于最低支持版本时，申请和撤回会被阻止。查看和升级：
-
-```bash
-python3 <skill-dir>/scripts/type_registry.py version
-python3 <skill-dir>/scripts/type_registry.py update
-```
-
-已安装的旧版 Skill 没有主动检查能力。服务端会识别旧版 Python Skill 请求：查询结果中附加 `skillUpdate` 提示，申请/撤回则返回 HTTP 426，要求重新下载新版 Skill。
-
-正式在多个项目分发前，把 `baseUrl` 改成公司内网统一的 Type Center 地址。之后所有项目只需要复制同一份 Skill 目录。
-
-### Web 下载技能包
-
-页面右上角提供“下载技能包”按钮。服务端从配置的本地模板 ZIP 读取 Skill，在下载时实时把 `type-registry/config.json` 中的 `baseUrl` 改成当前部署地址：
-
-```text
-GET /api/v1/skill-package
-```
-
-推荐生产配置：
-
-```bash
-TYPE_REGISTRY_SKILL_PACKAGE_PATH=/var/lib/type-center/type-registry-skill.zip
-TYPE_REGISTRY_PUBLIC_URL=https://type-center.internal
-```
-
-下载后的配置会自动变成：
-
-```json
-{
-  "baseUrl": "https://type-center.internal",
-  "timeoutSeconds": 10
-}
-```
-
-`TYPE_REGISTRY_PUBLIC_URL` 未配置时，服务端会回退到当前请求的协议和 Host。反向代理或 HTTPS 终止场景应显式配置 `TYPE_REGISTRY_PUBLIC_URL`，避免生成错误的 `http://` 地址。
-
-客户端 IP 审计默认只使用 TCP 连接的远端地址，不信任 `X-Forwarded-For`。如果服务部署在 Nginx / LB 后面，可配置例如 `TYPE_REGISTRY_TRUSTED_PROXIES=127.0.0.1/32`；只有直接连接来源命中可信代理列表时，服务端才会从完整 `X-Forwarded-For` 链右侧向左跳过可信代理并选择客户端地址。可信代理范围应尽量精确，不要为了方便配置过大的网段。
-
-未配置 Skill 路径、文件不存在、ZIP 缺少必要文件，或 ZIP 中 `manifest.json` 的版本与当前 Type Center 产品版本不一致时，页面下载按钮会不可用。Web 左上角统一显示当前产品版本。
-
-本地生成 Skill ZIP 模板：
-
-```bash
+go mod download
+make test
+node --check web/app.js
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/skill -v
+make build
 make skill-package
 ```
 
-每次 `main` 自动 Release 也会额外上传：
+MySQL 集成测试需要配置测试 DSN；CI 使用独立 MySQL 实例及历史 schema fixture，执行真实迁移、系列隔离、幂等申请测试。完整流程见 [ci.yml](.github/workflows/ci.yml)，包括 Docker、双架构打包和新旧产物兼容校验。
 
 ```text
-type-registry-skill.zip
-type-registry-skill.zip.sha256
+cmd/type-center/        服务端
+cmd/type-registry/      Go CLI
+internal/               配置、HTTP API、业务服务、存储与迁移
+web/                    内嵌 Web 页面
+skills/type-registry/   AI Skill 与 Python 客户端
+deploy/systemd/        标准部署模板
+tests/skill/            Skill 单元测试
+docs/                   部署、API、数据模型及升级文档
 ```
 
-它们是独立 Release 附件，不会放进只包含 `type-center` 二进制的 Linux 服务压缩包。
+## 文档索引
 
-## 配置
+| 文档 | 说明 |
+| --- | --- |
+| [部署指南](docs/deployment.md) | 新安装、配置、运行、检查与排障 |
+| [HTTP API 与 CLI](docs/api.md) | 系列路由、申请、校验、撤回、请求幂等 |
+| [架构与数据模型](docs/architecture.md) | 五张表、一致性保证、历史迁移及边界 |
+| [v1.4.0 兼容升级](docs/upgrade-v1.4.md) | 旧名称原地升级、标准名称迁移、Compose 数据卷保护 |
+| [AI Skill](skills/type-registry/SKILL.md) | AI 使用的强制规则和命令入口 |
 
-| 环境变量 | 默认值 |
-|---|---|
-| `TYPE_REGISTRY_ADDR` | `:8080` |
-| `TYPE_REGISTRY_DSN` | 本地 MySQL DSN |
-| `TYPE_REGISTRY_SKILL_PACKAGE_PATH` | 空；Skill ZIP 模板本地绝对路径 |
-| `TYPE_REGISTRY_PUBLIC_URL` | 空；下载 Skill 时注入的服务地址 |
-| `TYPE_REGISTRY_TRUSTED_PROXIES` | 空；逗号分隔的可信反向代理 IP/CIDR，仅这些代理可提供可信 `X-Forwarded-For` |
-| `TYPE_REGISTRY_READ_TIMEOUT` | `10s` |
-| `TYPE_REGISTRY_WRITE_TIMEOUT` | `15s` |
-| `TYPE_REGISTRY_IDLE_TIMEOUT` | `60s` |
-
-## 数据模型
-
-数据库最终只保留 4 张业务表：
-
-```text
-series
-type_namespaces
-type_entries
-projects
-```
-
-### type_namespaces
-
-每种全局类型一个 Namespace，并保存分配游标 `next_value`。
-
-Namespace 别名和项目预留区间直接作为 JSON 保存：
-
-- `aliases`：保存别名对象，兼容现有别名查询、创建和按 ID 删除接口。
-- `reserved_ranges`：保存项目预留或全局阻塞区间。
-
-旧版 `namespace_aliases` 和 `reserved_ranges` 表的数据会在升级时完整回填到这两个 JSON 字段，校验数量一致后才删除旧表。
-
-### type_entries
-
-已注册类型值，同时承载申请批次和撤回历史：
-
-- `allocation_id`：同一次批量申请的所有 entry 使用相同批次号。
-- `request_ip`：记录申请来源 IP。
-- `revoked_by`、`revoke_ip`、`revoke_reason`、`revoked_at`：保存撤回信息。
-- 状态支持 `ACTIVE`、`REVOKED`、`DEPRECATED`。
-- `active_value` / `active_symbol` 是生成列：`REVOKED` 时为 `NULL`，因此撤回后 value/symbol 可由 Registry 再次分配；`DEPRECATED` 仍保持占用。
-- 已撤回旧记录不会物理删除，所以同一个 Namespace/value 后续可能同时存在一条历史 `REVOKED` 记录和一条新的有效记录。
-
-因此旧版 `type_allocations`、`type_allocation_entries`、`type_entry_revocations` 和 `audit_logs` 都不再需要独立表。
-
-### projects
-
-项目候选表。项目字段仍直接记录在 `type_entries.project`，申请新项目时自动 `INSERT IGNORE` 到该表，供 Web 搜索下拉框使用。
-
-### 旧库自动升级
-
-新版本启动或执行 `type-center migrate` 时：
-
-```text
-创建/补齐 4 表字段
-↓
-迁移 Namespace 别名与预留区间
-↓
-迁移 allocation_id / 撤回信息
-↓
-从 audit_logs 回填申请 IP / 撤回 IP
-↓
-回填 projects 并校验旧数据
-↓
-建立仅对非 REVOKED 生效的唯一索引
-↓
-重新计算 Namespace 可用游标
-↓
-删除 audit_logs、旧辅助表和 Excel/source 遗留字段
-```
-
-如果校验数量不一致，迁移会直接失败并保留旧表，不会继续执行删除。
-
-## 服务端命令
-
-```text
-type-center server
-type-center migrate
-type-center version
-```
-
-`server` 会自动执行当前幂等 migration；`migrate` 适合部署阶段显式初始化数据库。
-
-## 注意事项
-
-- 已使用类型不要物理删除；误申请使用 `REVOKED`，正式下线使用 `DEPRECATED`。
-- `REVOKED` value 只允许由 Registry 后续 `allocate` 自动复用；历史天然空洞也不能手工认领。
-- Web、服务端和 Skill 使用同一个 Type Center 产品版本。发布任何需要版本变化的修改时统一升级产品版本，并确保 `manifest.json` 与产品版本一致；`minSupportedVersion` 只表示旧 Skill 的最低兼容门槛。
-- API 本身不做应用层鉴权；生产环境建议仅暴露在公司内网/VPN，或由统一网关/SSO 控制访问范围。
-
-
-## 多系列注册空间（1.2.0）
-
-系统预置 `x`（X系列）和 `fengshen`（封神系列）。系列与原有 Project 不同：系列拥有独立的 Namespace、别名、预留区间、分配游标、类型记录及项目候选；Project 仍是系列内可选的业务归属。封神系列初始没有 Namespace，需要登记真实的类型定义和已有占用后再分配。
-
-- Web 顶部切换、创建或编辑系列；切换会重新加载页面，避免跨系列操作旧表单。
-- 业务 API 使用 `/api/v1/series/{series}/...`，例如 `/api/v1/series/fengshen/namespaces`。原有无系列 API 固定指向 X 系列，不随 Web 选择变化。
-- `GET /api/v1/series` 列表；`POST /api/v1/series` 创建（code/name/description）；`PUT /api/v1/series/{series}` 更新（name/description/status）。停用系列拒绝业务 API；默认 X 系列不允许停用。
-- CLI 通过 `TYPE_REGISTRY_SERIES=fengshen` 指定系列；默认 x。
-- 按当前系列下载 AI Skill，配置中写入 `series`；Skill 的查询、申请、撤回、校验和更新使用绑定的系列。旧版 Skill 仍仅可访问 X 系列。
-- 数据库新增 series 表；type_namespaces、projects 增加 series_id 和复合唯一键，type_entries 仍通过 namespace_id 关联。现有记录保持主键、数值和历史并归入 X 系列。
-- 升级前备份 MySQL，停止旧实例；先在副本验证迁移、并发及撤回隔离。升级后不应直接回滚旧二进制，应配套恢复数据库备份。
-- 这是业务隔离，不是认证或访问控制。跨系列协议如需共享数值空间，应继续使用同一个系列。
+产品版本以服务端 `type-center version`、`/api/v1/version` 和 Skill `manifest.json` 为准；Release 标签是构建标识。最低兼容 Skill 版本当前为 1.1.0。旧客户端仍可访问，但不会自动获得新版的幂等恢复能力。

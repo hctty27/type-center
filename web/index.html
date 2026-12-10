@@ -18,9 +18,7 @@
       </div>
 
       <div class="topbar-actions">
-        <label>当前系列 <select id="seriesSelect" aria-label="当前系列" disabled></select></label>
-        <button id="createSeriesButton" class="secondary-button" type="button">新增系列</button>
-        <button id="editSeriesButton" class="secondary-button" type="button" disabled>管理系列</button>
+
         <a
           id="skillDownloadButton"
           class="download-button disabled"
@@ -32,24 +30,46 @@
       </div>
     </header>
 
-    <main class="dashboard">
+    <main class="workspace">
+      <section class="workspace-heading" aria-label="当前系列">
+        <div class="workspace-identity">
+          <p class="eyebrow">REGISTRY WORKSPACE</p>
+          <div class="workspace-title"><h2 id="currentSeriesName">加载系列…</h2><span id="currentSeriesStatus" class="status-pill" hidden></span></div>
+          <p id="currentSeriesDescription" class="workspace-description">独立的类型注册空间</p>
+        </div>
+        <div class="series-controls">
+          <label class="series-switch"><span>当前系列</span><select id="seriesSelect" aria-label="切换系列" disabled></select></label>
+          <button id="editSeriesButton" class="secondary-button" type="button" disabled>系列设置</button>
+          <button id="createSeriesButton" class="secondary-button" type="button">＋ 新增系列</button>
+        </div>
+      </section>
+      <section class="metrics" aria-label="当前系列统计">
+        <div class="metric"><span>Namespace 总数</span><strong id="metricNamespaces">—</strong></div>
+        <div class="metric"><span>启用 Namespace</span><strong id="metricActive">—</strong></div>
+        <div class="metric"><span>已登记类型</span><strong id="metricEntries">—</strong></div>
+        <div class="metric"><span>所属项目</span><strong id="metricProjects">—</strong></div>
+      </section>
+      <div class="dashboard">
       <section class="panel namespace-panel">
         <div class="panel-header">
           <div>
-            <h2>Namespace</h2>
+            <h2>Namespace 管理</h2>
             <p id="workspaceMeta">加载中...</p>
           </div>
           <div class="panel-header-actions">
+            <button id="createNamespaceButton" class="namespace-create-button" type="button">＋ 新增 Namespace</button>
+            <button id="refreshButton" class="secondary-button" type="button">刷新</button>
+          </div>
+        </div>
+        <div class="namespace-toolbar">
             <div class="namespace-search">
               <input id="searchInput" autocomplete="off" placeholder="搜索 Namespace、名称、别名或描述">
               <button id="clearSearchButton" class="text-button" type="button">清空</button>
             </div>
-            <button id="createNamespaceButton" class="namespace-create-button" type="button">新增 Namespace</button>
-            <button id="refreshButton" class="secondary-button" type="button">刷新</button>
-          </div>
+            <label class="filter-field"><span class="sr-only">筛选状态</span><select id="namespaceStatusFilter"><option value="">全部状态</option><option value="ACTIVE">启用</option><option value="DEPRECATED">停用</option></select></label>
         </div>
 
-        <div id="namespaceTable" class="table-shell namespace-table-shell"></div>
+        <div id="namespaceTable" class="table-shell namespace-table-shell" aria-live="polite"><div class="empty">正在加载 Namespace…</div></div>
 
         <div class="list-footer">
           <label class="page-size-control">
@@ -73,6 +93,7 @@
           </div>
         </div>
 
+        <div class="allocation-context"><span>申请目标</span><strong id="allocationSeries">—</strong><small id="allocationNamespaceHint">请选择 Namespace</small></div>
         <form id="allocateForm" class="allocate-form">
           <label class="field">
             <span>Namespace</span>
@@ -133,15 +154,30 @@
             </label>
           </div>
 
-          <button type="submit" class="primary-button">申请可用值</button>
-          <div id="allocateResult" class="allocation-feedback is-idle">
+          <button id="allocateSubmit" type="submit" class="primary-button" disabled>申请可用值</button>
+          <div id="allocateResult" class="allocation-feedback is-idle" aria-live="polite">
             <span class="feedback-placeholder">尚未申请</span>
           </div>
         </form>
       </aside>
+      </div>
     </main>
   </div>
 
+  <dialog id="seriesDialog" class="namespace-manage-dialog" aria-labelledby="seriesDialogTitle">
+    <form id="seriesForm" class="namespace-manage-shell">
+      <header class="namespace-manage-header">
+        <div><p class="dialog-kicker">SERIES SETTINGS</p><h2 id="seriesDialogTitle">新增系列</h2><p class="muted">各系列拥有独立的类型分配空间。</p></div>
+        <button id="closeSeriesDialog" class="icon-button" type="button" aria-label="关闭">×</button>
+      </header>
+      <label class="field"><span>系列编码</span><input id="seriesCode" maxlength="64" placeholder="例如 fengshen" required autocomplete="off"></label>
+      <label class="field"><span>系列名称</span><input id="seriesName" maxlength="128" required placeholder="例如 封神系列"></label>
+      <label class="field"><span>描述 <em>可选</em></span><textarea id="seriesDescription" maxlength="1000" placeholder="系列用途与范围"></textarea></label>
+      <label class="field" id="seriesStatusField" hidden><span>系列状态</span><select id="seriesStatus"><option value="ACTIVE">启用</option><option value="DEPRECATED">停用</option></select></label>
+      <p id="seriesMessage" class="namespace-message" role="alert"></p>
+      <div class="namespace-manage-actions"><button id="cancelSeriesButton" class="secondary-button" type="button">取消</button><button id="saveSeriesButton" class="namespace-save-button" type="submit">保存</button></div>
+    </form>
+  </dialog>
   <dialog id="namespaceDialog" class="namespace-manage-dialog">
     <form id="namespaceForm" class="namespace-manage-shell">
       <header class="namespace-manage-header">

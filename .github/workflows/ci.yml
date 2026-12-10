@@ -76,9 +76,35 @@ jobs:
           TYPE_REGISTRY_TEST_DSN: registry:ci_test_only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/registry_test?parseTime=true
           TYPE_REGISTRY_LEGACY_TEST_DSN: registry:ci_test_only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/registry_legacy_test?parseTime=true
         run: go test -count=1 -v ./internal/httpapi -run 'TestSeries(Isolation|LegacyMigration)MySQL'
-      - run: go build -o /tmp/x-type-center ./cmd/x-type-center
+      - run: go build -o /tmp/type-center ./cmd/type-center
       - run: go build -o /tmp/type-registry ./cmd/type-registry
-      - run: /tmp/x-type-center version
+      - name: Verify canonical and legacy deployment definitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(python3 -c 'import json; print(json.load(open("skills/type-registry/manifest.json"))["version"])')"
+          /tmp/type-center version | grep -Fx "type-center ${expected}"
+          cp /tmp/type-center /tmp/x-type-center
+          cmp <(/tmp/type-center version) <(/tmp/x-type-center version)
+          TYPE_CENTER_DB_NAME=x_type_center docker compose config --format json > /tmp/compose-legacy.json
+          TYPE_CENTER_DB_NAME=type_center docker compose config --format json > /tmp/compose-canonical.json
+          python3 - <<'PY'
+          import json
+          for variant, database in (("legacy", "x_type_center"), ("canonical", "type_center")):
+              services = json.load(open("/tmp/compose-" + variant + ".json"))["services"]
+              assert services["mysql"]["environment"]["MYSQL_DATABASE"] == database
+              assert "/" + database + "?" in services["app"]["environment"]["TYPE_REGISTRY_DSN"]
+          PY
+          grep -Fx "ExecStart=/usr/local/bin/type-center server" deploy/systemd/type-center.service
+          grep -Fx "Conflicts=x-type-center.service" deploy/systemd/type-center.service
+      - name: Build and verify Docker entrypoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t type-center:ci .
+          expected="$(python3 -c 'import json; print(json.load(open("skills/type-registry/manifest.json"))["version"])')"
+          docker run --rm type-center:ci version | grep -Fx "type-center ${expected}"
+          docker run --rm --entrypoint /usr/local/bin/x-type-center type-center:ci version | grep -Fx "type-center ${expected}"
 
   package:
     runs-on: ubuntu-latest
@@ -102,23 +128,29 @@ jobs:
           ARCH="${{ matrix.arch }}"
           COMMIT="${GITHUB_SHA}"
           BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          PACKAGE="x-type-center-${VERSION}-linux-${ARCH}"
+          PACKAGE="type-center-${VERSION}-linux-${ARCH}"
           mkdir -p dist
 
           CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" go build \
             -trimpath \
             -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}" \
-            -o "dist/x-type-center" \
-            ./cmd/x-type-center
+            -o "dist/type-center" \
+            ./cmd/type-center
 
-          tar -C dist -czf "dist/${PACKAGE}.tar.gz" x-type-center
-          rm "dist/x-type-center"
-          (cd dist && sha256sum "${PACKAGE}.tar.gz" > "${PACKAGE}.tar.gz.sha256")
+          tar -C dist -czf "dist/${PACKAGE}.tar.gz" type-center
+          # Legacy asset and filename for existing deployment scripts.
+          LEGACY_PACKAGE="x-type-center-${VERSION}-linux-${ARCH}"
+          cp dist/type-center dist/x-type-center
+          tar -C dist -czf "dist/${LEGACY_PACKAGE}.tar.gz" x-type-center
+          rm dist/type-center dist/x-type-center
+          (cd dist && sha256sum "${PACKAGE}.tar.gz" > "${PACKAGE}.tar.gz.sha256" && sha256sum "${LEGACY_PACKAGE}.tar.gz" > "${LEGACY_PACKAGE}.tar.gz.sha256")
+          # Validate both names resolve to the identical binary.
+          cmp <(tar -xOzf "dist/${PACKAGE}.tar.gz" type-center) <(tar -xOzf "dist/${LEGACY_PACKAGE}.tar.gz" x-type-center)
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
-          name: x-type-center-${{ github.run_number }}-linux-${{ matrix.arch }}
+          name: type-center-${{ github.run_number }}-linux-${{ matrix.arch }}
           path: |
             dist/*.tar.gz
             dist/*.tar.gz.sha256
@@ -135,7 +167,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: x-type-center-${{ github.run_number }}-linux-*
+          pattern: type-center-${{ github.run_number }}-linux-*
           path: release-assets
           merge-multiple: true
       - name: Build skill package
@@ -153,7 +185,7 @@ jobs:
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
           TAG="main-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
-          TITLE="X Type Center ${TAG}"
+          TITLE="Type Center ${TAG}"
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --clobber

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hctty27/x-type-center/internal/product"
+	"github.com/hctty27/type-center/internal/product"
 )
 
 func TestCompareSemanticVersion(t *testing.T) {
@@ -136,7 +136,7 @@ func TestCurrentSkillPassesWithoutNotice(t *testing.T) {
 
 	request := httptest.NewRequest(http.MethodGet, "http://registry.local/api/v1/namespaces", nil)
 	request.Header.Set(skillVersionHeader, product.Version)
-	request.Header.Set("User-Agent", "x-type-center-skill/"+product.Version)
+	request.Header.Set("User-Agent", "type-center-skill/"+product.Version)
 	response := httptest.NewRecorder()
 
 	handler.ServeHTTP(response, request)
@@ -147,5 +147,16 @@ func TestCurrentSkillPassesWithoutNotice(t *testing.T) {
 	}
 	if _, exists := payload["skillUpdate"]; exists {
 		t.Fatal("current Skill should not receive skillUpdate")
+	}
+}
+
+func TestSkillUserAgentRenameCompatibility(t *testing.T) {
+	for _, agent := range []string{"type-center-skill/1.4.0", "x-type-center-skill/1.4.0"} {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces", nil)
+		request.Header.Set("User-Agent", agent)
+		version, ok := requestSkillVersion(request)
+		if !ok || version != "1.4.0" {
+			t.Fatalf("agent %q: version=%q recognized=%v", agent, version, ok)
+		}
 	}
 }

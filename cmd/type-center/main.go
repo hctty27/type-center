@@ -11,12 +11,12 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/hctty27/x-type-center/internal/config"
-	"github.com/hctty27/x-type-center/internal/httpapi"
-	"github.com/hctty27/x-type-center/internal/product"
-	"github.com/hctty27/x-type-center/internal/service"
-	"github.com/hctty27/x-type-center/internal/store"
-	webassets "github.com/hctty27/x-type-center/web"
+	"github.com/hctty27/type-center/internal/config"
+	"github.com/hctty27/type-center/internal/httpapi"
+	"github.com/hctty27/type-center/internal/product"
+	"github.com/hctty27/type-center/internal/service"
+	"github.com/hctty27/type-center/internal/store"
+	webassets "github.com/hctty27/type-center/web"
 )
 
 var (
@@ -165,12 +165,12 @@ func runVersion(args []string) error {
 		return fmt.Errorf("version does not accept positional arguments")
 	}
 
-	fmt.Fprintf(os.Stdout, "x-type-center %s\nbuild: %s\ncommit: %s\nbuilt: %s\n", product.Version, version, commit, buildTime)
+	fmt.Fprintf(os.Stdout, "type-center %s\nbuild: %s\ncommit: %s\nbuilt: %s\n", product.Version, version, commit, buildTime)
 	return nil
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `x-type-center commands:
+	fmt.Fprint(os.Stderr, `type-center commands:
   server
       Start HTTP API and embedded Web UI.
 

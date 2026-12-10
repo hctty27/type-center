@@ -15,9 +15,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hctty27/x-type-center/internal/model"
-	"github.com/hctty27/x-type-center/internal/service"
-	"github.com/hctty27/x-type-center/internal/store"
+	"github.com/hctty27/type-center/internal/model"
+	"github.com/hctty27/type-center/internal/service"
+	"github.com/hctty27/type-center/internal/store"
 )
 
 type API struct {

@@ -1,4 +1,4 @@
-module github.com/hctty27/x-type-center
+module github.com/hctty27/type-center
 
 go 1.27.0
 

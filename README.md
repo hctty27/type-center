@@ -1,4 +1,4 @@
-# x-type-center
+# type-center
 
 跨项目全局类型注册中心。用于统一管理 `ActivityType`、`RankType`、`SceneType`、`ItemAddType`、`ItemRemoveType`、各类 ServerCode 等全局数值类型，避免多人/多项目/AI 开发时根据代码最大值直接 `+1` 导致冲突。
 
@@ -46,10 +46,12 @@ UNIQUE(namespace_id, active_symbol)
 
 ## 快速启动
 
+以下是新部署示例。已有 x-type-center 部署请先阅读 [v1.4.0 兼容升级](docs/upgrade-v1.4.md)，不要更改原数据库名或 Compose 项目名。
+
 ### Docker Compose
 
 ```bash
-docker compose up -d --build
+TYPE_CENTER_DB_NAME=type_center docker compose -p type-center up -d --build
 ```
 
 访问：
@@ -69,17 +71,17 @@ curl http://127.0.0.1:8080/healthz
 先启动 MySQL，并创建数据库：
 
 ```sql
-CREATE DATABASE x_type_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE type_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 ```
 
 环境变量：
 
 ```bash
-export TYPE_REGISTRY_DSN='type_center:type_center@tcp(127.0.0.1:3306)/x_type_center?charset=utf8mb4&parseTime=true&loc=UTC'
-go run ./cmd/x-type-center server
+export TYPE_REGISTRY_DSN='type_center:type_center@tcp(127.0.0.1:3306)/type_center?charset=utf8mb4&parseTime=true&loc=UTC'
+go run ./cmd/type-center server
 ```
 
-服务启动时自动执行幂等 DDL。旧库会先校验并迁移数据，再收敛为 4 张业务表；新库直接创建 4 表结构。撤回记录保留历史，但其 value/symbol 不再占用唯一键。
+服务启动时自动执行幂等 DDL。旧库会先校验并迁移数据，再收敛为当前表结构；新库直接创建当前表结构。撤回记录保留历史，但其 value/symbol 不再占用唯一键。
 
 ## 单二进制部署
 
@@ -92,7 +94,7 @@ make build VERSION=v0.1.0
 产物：
 
 ```text
-bin/x-type-center
+bin/type-center
 ```
 
 交叉编译 Linux amd64：
@@ -104,15 +106,15 @@ make build-linux VERSION=v0.1.0
 产物：
 
 ```text
-dist/x-type-center-linux-amd64
+dist/type-center-linux-amd64
 ```
 
 服务端只需要这个二进制和可访问的 MySQL：
 
 ```bash
-x-type-center server
-x-type-center migrate
-x-type-center version
+type-center server
+type-center migrate
+type-center version
 ```
 
 Web 静态资源和数据库 migration SQL 都已编译进二进制，不要求服务器安装 Go、Node、Docker 或额外配置文件。
@@ -122,30 +124,32 @@ Web 静态资源和数据库 migration SQL 都已编译进二进制，不要求�
 仓库提供：
 
 ```text
-deploy/systemd/x-type-center.service
-deploy/systemd/x-type-center.env.example
+deploy/systemd/type-center.service
+deploy/systemd/type-center.env.example
 ```
 
 典型部署：
 
 ```bash
-sudo install -m 0755 dist/x-type-center-linux-amd64 /usr/local/bin/x-type-center
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin x-type-center || true
-sudo mkdir -p /etc/x-type-center /var/lib/x-type-center
-sudo cp deploy/systemd/x-type-center.env.example /etc/x-type-center/x-type-center.env
-sudo cp /path/to/type-registry-skill.zip /var/lib/x-type-center/type-registry-skill.zip
+sudo install -m 0755 dist/type-center-linux-amd64 /usr/local/bin/type-center
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin type-center || true
+sudo mkdir -p /etc/type-center /var/lib/type-center
+sudo install -m 0600 deploy/systemd/type-center.env.example /etc/type-center/type-center.env
+# 修改 DSN、公开访问地址等配置后再启动
+sudoedit /etc/type-center/type-center.env
+sudo cp /path/to/type-registry-skill.zip /var/lib/type-center/type-registry-skill.zip
 # 升级服务端二进制时必须同步替换这一份 Skill ZIP，避免下载包版本落后
-sudo cp deploy/systemd/x-type-center.service /etc/systemd/system/x-type-center.service
+sudo cp deploy/systemd/type-center.service /etc/systemd/system/type-center.service
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now x-type-center
-sudo systemctl status x-type-center
+sudo systemctl enable --now type-center
+sudo systemctl status type-center
 ```
 
 日志：
 
 ```bash
-journalctl -u x-type-center -f
+journalctl -u type-center -f
 ```
 
 ## CLI
@@ -308,7 +312,7 @@ resolve -> search -> status -> allocate -> 修改代码 -> validate
 }
 ```
 
-Skill 版本记录在 `manifest.json`，使用 `MAJOR.MINOR.PATCH`。客户端每次运行会检查服务端最新版本；低于最低支持版本时，申请和撤回会被阻止。查看和升级：
+Skill 版本记录在 `manifest.json`，使用 `MAJOR.MINOR.PATCH`。客户端写操作前检查服务端最新版本；低于最低支持版本时，申请和撤回会被阻止。查看和升级：
 
 ```bash
 python3 <skill-dir>/scripts/type_registry.py version
@@ -317,7 +321,7 @@ python3 <skill-dir>/scripts/type_registry.py update
 
 已安装的旧版 Skill 没有主动检查能力。服务端会识别旧版 Python Skill 请求：查询结果中附加 `skillUpdate` 提示，申请/撤回则返回 HTTP 426，要求重新下载新版 Skill。
 
-正式在多个项目分发前，把 `baseUrl` 改成公司内网统一的 X Type Center 地址。之后所有项目只需要复制同一份 Skill 目录。
+正式在多个项目分发前，把 `baseUrl` 改成公司内网统一的 Type Center 地址。之后所有项目只需要复制同一份 Skill 目录。
 
 ### Web 下载技能包
 
@@ -330,15 +334,15 @@ GET /api/v1/skill-package
 推荐生产配置：
 
 ```bash
-TYPE_REGISTRY_SKILL_PACKAGE_PATH=/var/lib/x-type-center/type-registry-skill.zip
-TYPE_REGISTRY_PUBLIC_URL=https://x-type-center.internal
+TYPE_REGISTRY_SKILL_PACKAGE_PATH=/var/lib/type-center/type-registry-skill.zip
+TYPE_REGISTRY_PUBLIC_URL=https://type-center.internal
 ```
 
 下载后的配置会自动变成：
 
 ```json
 {
-  "baseUrl": "https://x-type-center.internal",
+  "baseUrl": "https://type-center.internal",
   "timeoutSeconds": 10
 }
 ```
@@ -347,7 +351,7 @@ TYPE_REGISTRY_PUBLIC_URL=https://x-type-center.internal
 
 客户端 IP 审计默认只使用 TCP 连接的远端地址，不信任 `X-Forwarded-For`。如果服务部署在 Nginx / LB 后面，可配置例如 `TYPE_REGISTRY_TRUSTED_PROXIES=127.0.0.1/32`；只有直接连接来源命中可信代理列表时，服务端才会从完整 `X-Forwarded-For` 链右侧向左跳过可信代理并选择客户端地址。可信代理范围应尽量精确，不要为了方便配置过大的网段。
 
-未配置 Skill 路径、文件不存在、ZIP 缺少必要文件，或 ZIP 中 `manifest.json` 的版本与当前 X Type Center 产品版本不一致时，页面下载按钮会不可用。Web 左上角统一显示当前产品版本。
+未配置 Skill 路径、文件不存在、ZIP 缺少必要文件，或 ZIP 中 `manifest.json` 的版本与当前 Type Center 产品版本不一致时，页面下载按钮会不可用。Web 左上角统一显示当前产品版本。
 
 本地生成 Skill ZIP 模板：
 
@@ -362,7 +366,7 @@ type-registry-skill.zip
 type-registry-skill.zip.sha256
 ```
 
-它们是独立 Release 附件，不会放进只包含 `x-type-center` 二进制的 Linux 服务压缩包。
+它们是独立 Release 附件，不会放进只包含 `type-center` 二进制的 Linux 服务压缩包。
 
 ## 配置
 
@@ -418,7 +422,7 @@ Namespace 别名和项目预留区间直接作为 JSON 保存：
 
 ### 旧库自动升级
 
-新版本启动或执行 `x-type-center migrate` 时：
+新版本启动或执行 `type-center migrate` 时：
 
 ```text
 创建/补齐 4 表字段
@@ -443,9 +447,9 @@ Namespace 别名和项目预留区间直接作为 JSON 保存：
 ## 服务端命令
 
 ```text
-x-type-center server
-x-type-center migrate
-x-type-center version
+type-center server
+type-center migrate
+type-center version
 ```
 
 `server` 会自动执行当前幂等 migration；`migrate` 适合部署阶段显式初始化数据库。
@@ -454,7 +458,7 @@ x-type-center version
 
 - 已使用类型不要物理删除；误申请使用 `REVOKED`，正式下线使用 `DEPRECATED`。
 - `REVOKED` value 只允许由 Registry 后续 `allocate` 自动复用；历史天然空洞也不能手工认领。
-- Web、服务端和 Skill 使用同一个 X Type Center 产品版本。发布任何需要版本变化的修改时统一升级产品版本，并确保 `manifest.json` 与产品版本一致；`minSupportedVersion` 只表示旧 Skill 的最低兼容门槛。
+- Web、服务端和 Skill 使用同一个 Type Center 产品版本。发布任何需要版本变化的修改时统一升级产品版本，并确保 `manifest.json` 与产品版本一致；`minSupportedVersion` 只表示旧 Skill 的最低兼容门槛。
 - API 本身不做应用层鉴权；生产环境建议仅暴露在公司内网/VPN，或由统一网关/SSO 控制访问范围。
 
 

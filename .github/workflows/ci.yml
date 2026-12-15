@@ -11,7 +11,8 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pin a supported Playwright host; ubuntu-latest may move ahead of the browser toolchain.
+    runs-on: ubuntu-24.04
     services:
       mysql:
         image: mysql:8.0

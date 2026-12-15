@@ -51,6 +51,11 @@ jobs:
           fi
       - run: go vet ./...
       - run: node --check web/app.js
+      - name: Browser UI regression tests
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+          node --test tests/web/select.test.cjs
       - run: PYTHONPYCACHEPREFIX="$RUNNER_TEMP/skill-pycache" python3 -m py_compile skills/type-registry/scripts/type_registry.py skills/type-registry/scripts/java_audit.py
       - name: Python Skill unit tests
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/skill -v

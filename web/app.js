@@ -200,6 +200,7 @@ function openCreateNamespace() {
   $('namespaceMaxValue').value = '';
   $('namespaceNextValue').value = '';
   $('namespaceStatus').value = 'ACTIVE';
+  syncSelect($('namespaceStatus'));
   $('namespaceStartField').hidden = false;
   $('namespaceNextField').hidden = true;
   $('namespaceStatusField').hidden = true;
@@ -228,6 +229,7 @@ function openEditNamespace(code) {
   $('namespaceMaxValue').value = ns.maxValue == null ? '' : String(ns.maxValue);
   $('namespaceNextValue').value = ns.nextValue == null ? '' : String(ns.nextValue);
   $('namespaceStatus').value = ns.status === 'DEPRECATED' ? 'DEPRECATED' : 'ACTIVE';
+  syncSelect($('namespaceStatus'));
   $('namespaceStartField').hidden = true;
   $('namespaceNextField').hidden = false;
   $('namespaceStatusField').hidden = false;
@@ -307,6 +309,7 @@ function renderNamespaceTable() {
       if (!hasNamespaces) return openCreateNamespace();
       $('searchInput').value = '';
       $('namespaceStatusFilter').value = '';
+      syncSelect($('namespaceStatusFilter'));
       applyNamespaceFilter(true);
     });
     return;
@@ -1176,6 +1179,7 @@ async function loadSeries() {
   }
   select.value = state.series;
   select.disabled = false;
+  syncSelect(select);
   $('editSeriesButton').disabled = !current;
   $('currentSeriesName').textContent = current?.name || '未知系列';
   $('allocationSeries').textContent = current?.name || state.series;
@@ -1199,6 +1203,7 @@ function openSeriesDialog(mode) {
   $('seriesDescription').value = item?.description || '';
   $('seriesStatus').value = item?.status || 'ACTIVE';
   $('seriesStatus').disabled = item?.code === 'x';
+  syncSelect($('seriesStatus'));
   $('seriesStatusField').hidden = !item;
   $('seriesMessage').textContent = '';
   $('saveSeriesButton').disabled = false;
@@ -1230,6 +1235,220 @@ $('seriesForm').addEventListener('submit', async (event) => {
     $('saveSeriesButton').disabled = false;
   }
 });
+
+
+/* Enhance single selects while retaining the original form value and change event.
+   Older browsers keep their native control. Popovers escape panel/dialog clipping. */
+const enhancedSelects = new Map();
+
+function syncSelect(select) {
+  enhancedSelects.get(select)?.sync();
+}
+
+function enhanceSelect(select) {
+  if (!HTMLElement.prototype.showPopover || select.multiple || select.size > 1) return;
+
+  const label = select.labels[0];
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.id = select.id + '-trigger';
+  trigger.className = 'select-trigger';
+  trigger.setAttribute('role', 'combobox');
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  const name = select.getAttribute('aria-label') || label?.querySelector('span')?.textContent.trim() || select.id;
+  trigger.setAttribute('aria-label', name);
+  const value = document.createElement('span');
+  value.className = 'select-value';
+  const arrow = document.createElement('span');
+  arrow.className = 'select-arrow';
+  arrow.setAttribute('aria-hidden', 'true');
+  trigger.append(value, arrow);
+
+  const menu = document.createElement('div');
+  menu.id = select.id + '-menu';
+  menu.className = 'select-menu';
+  menu.setAttribute('popover', 'manual');
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', name);
+  trigger.setAttribute('aria-controls', menu.id);
+  // Keep the popup inside its owning dialog so it remains interactive in modal mode.
+  (select.closest('dialog') || document.body).append(menu);
+  select.after(trigger);
+  select.hidden = true;
+  if (label) label.htmlFor = trigger.id;
+
+  let active = -1;
+  let open = false;
+  let typed = '';
+  let typedAt = 0;
+  const options = () => Array.from(select.options);
+  const enabled = () => options().map((o, i) => o.disabled || o.hidden || o.parentElement.disabled ? -1 : i).filter(i => i >= 0);
+
+  function position() {
+    if (!open) return;
+    const r = trigger.getBoundingClientRect();
+    const gap = 5, margin = 8;
+    const below = window.innerHeight - r.bottom - gap - margin;
+    const above = r.top - gap - margin;
+    const ideal = Math.min(menu.scrollHeight + 2, 256);
+    const up = below < ideal && above > below;
+    const available = Math.max(0, up ? above : below);
+    if (available < 24 || r.bottom < 0 || r.top > window.innerHeight || !trigger.getClientRects().length) {
+      close();
+      return;
+    }
+    const width = Math.min(Math.max(r.width, 92), window.innerWidth - 2 * margin);
+    menu.style.width = width + 'px';
+    menu.style.maxHeight = Math.min(256, available) + 'px';
+    menu.style.left = Math.max(margin, Math.min(r.left, window.innerWidth - margin - width)) + 'px';
+    menu.style.top = up ? Math.max(margin, r.top - gap - menu.offsetHeight) + 'px' : (r.bottom + gap) + 'px';
+  }
+
+  function highlight(scroll = false) {
+    Array.from(menu.children).forEach(row => row.classList.toggle('is-active', Number(row.dataset.index) === active));
+    const row = menu.querySelector('[data-index="' + active + '"]');
+    if (row) {
+      trigger.setAttribute('aria-activedescendant', row.id);
+      if (scroll) {
+        if (row.offsetTop < menu.scrollTop) menu.scrollTop = row.offsetTop;
+        if (row.offsetTop + row.offsetHeight > menu.scrollTop + menu.clientHeight) {
+          menu.scrollTop = row.offsetTop + row.offsetHeight - menu.clientHeight;
+        }
+      }
+    } else trigger.removeAttribute('aria-activedescendant');
+  }
+
+  function render() {
+    menu.replaceChildren();
+    options().forEach((option, index) => {
+      if (option.hidden) return;
+      const row = document.createElement('div');
+      row.id = menu.id + '-' + index;
+      row.className = 'select-option';
+      row.dataset.index = index;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(option.selected));
+      row.setAttribute('aria-disabled', String(!!(option.disabled || option.parentElement.disabled)));
+      const text = document.createElement('span');
+      text.textContent = option.label;
+      const check = document.createElement('span');
+      check.className = 'select-check';
+      check.setAttribute('aria-hidden', 'true');
+      row.append(text, check);
+      menu.append(row);
+    });
+    highlight();
+  }
+
+  function sync() {
+    const option = select.selectedOptions[0];
+    value.textContent = option?.label || (select.disabled ? '加载中…' : '请选择');
+    trigger.title = option?.label || '';
+    trigger.disabled = select.disabled || select.matches(':disabled');
+    if (open) {
+      if (trigger.disabled) close();
+      else {
+        if (!enabled().includes(active)) active = enabled()[0] ?? -1;
+        render();
+        position();
+      }
+    }
+  }
+
+  function show() {
+    if (open || trigger.disabled || !enabled().length) return;
+    for (const other of enhancedSelects.values()) other.close();
+    active = enabled().includes(select.selectedIndex) ? select.selectedIndex : enabled()[0];
+    typed = '';
+    render();
+    menu.showPopover();
+    open = true;
+    trigger.setAttribute('aria-expanded', 'true');
+    position();
+    if (open) highlight(true);
+  }
+
+  function close() {
+    if (!open) return;
+    open = false;
+    if (menu.matches(':popover-open')) menu.hidePopover();
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.removeAttribute('aria-activedescendant');
+    active = -1;
+  }
+
+  function commit(index) {
+    if (!enabled().includes(index)) return;
+    const changed = select.selectedIndex !== index;
+    select.selectedIndex = index;
+    close();
+    sync();
+    if (changed) {
+      select.dispatchEvent(new Event('input', { bubbles: true }));
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  trigger.addEventListener('click', () => open ? close() : show());
+  trigger.addEventListener('keydown', event => {
+    const key = event.key;
+    if (key === 'Tab') { close(); return; }
+    if (key === 'Escape' && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (key === 'Enter' || key === ' ') {
+      event.preventDefault();
+      if (open) commit(active); else show();
+      return;
+    }
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) {
+      event.preventDefault();
+      const wasOpen = open;
+      show();
+      if (!open) return;
+      const indices = enabled();
+      if (key === 'Home') active = indices[0];
+      else if (key === 'End') active = indices[indices.length - 1];
+      else if (wasOpen) active = indices[Math.max(0, Math.min(indices.length - 1, indices.indexOf(active) + (key === 'ArrowDown' ? 1 : -1)))];
+      highlight(true);
+      return;
+    }
+    if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      show();
+      if (!open) return;
+      const now = Date.now();
+      typed = now - typedAt > 700 ? key.toLowerCase() : typed + key.toLowerCase();
+      typedAt = now;
+      const indices = enabled();
+      const match = indices.find(i => options()[i].label.toLowerCase().startsWith(typed));
+      if (match !== undefined) { active = match; highlight(true); }
+    }
+  });
+  menu.addEventListener('mousedown', event => event.preventDefault());
+  menu.addEventListener('click', event => {
+    const row = event.target.closest('[data-index]');
+    if (row) { trigger.focus({ preventScroll: true }); commit(Number(row.dataset.index)); }
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!trigger.contains(event.target) && !menu.contains(event.target)) close();
+  });
+  trigger.addEventListener('blur', close);
+  select.addEventListener('change', sync);
+  select.form?.addEventListener('reset', () => queueMicrotask(sync));
+  select.closest('dialog')?.addEventListener('close', close);
+  new MutationObserver(sync).observe(select, { attributes: true, childList: true, subtree: true, characterData: true });
+  window.addEventListener('resize', position);
+  document.addEventListener('scroll', event => { if (event.target !== menu) position(); }, true);
+  enhancedSelects.set(select, { sync, close });
+  sync();
+}
+
+document.querySelectorAll('select').forEach(enhanceSelect);
 
 loadVersionInfo();
 loadSeries().then(() => {
